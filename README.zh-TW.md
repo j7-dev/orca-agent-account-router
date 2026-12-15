@@ -52,9 +52,10 @@
 
 ## 使用
 
-- **Panel → agent 分頁（Claude Code / Codex）**：顯示目前 workspace 用的帳號和原因；可以綁定這個目錄或整個專案。
-- **Bots／專案／其他目錄**：每列一個選單，選「未綁定」就是解除（解除一個本來就沒綁定的路徑也會成功）。「其他目錄」可以填任意絕對路徑。不支援依目錄綁定的 agent（Antigravity）會被拒絕。
-- **帳號**：新增帳號（瀏覽器會開登入頁），或替過期的帳號重新登入。Codex 重新登入必須是同一個 email。停用 plugin 會停止進行中的設定工作。
+- 面板上方有「目前／管理」切換，打開時是「目前」。
+- **目前**：只顯示目前 workspace 每個 agent（Claude Code / Codex）用的帳號和原因；可以綁定這個目錄或整個專案；如果這個 workspace 是 Orca bot，就直接綁這個 bot。
+- **管理 → Bots／專案／其他目錄**：每列一個選單，選「未綁定」就是解除（解除一個本來就沒綁定的路徑也會成功）。「其他目錄」可以填任意絕對路徑。不支援依目錄綁定的 agent（Antigravity）會被拒絕。
+- **管理 → 帳號**：新增帳號（瀏覽器會開登入頁），或替過期的帳號重新登入。Codex 重新登入必須是同一個 email。停用 plugin 會停止進行中的設定工作。
 - 綁定只影響**之後**啟動的 agent；已經在跑的不會換帳號。
 - 移除 plugin 後，Claude Code 的綁定仍留在 ccswap（終端機的 `ccswap run` 照樣套用，可用 `ccswap unmap <路徑>` 移除）；Codex 的綁定存在 plugin storage，會跟著 plugin 一起消失。
 

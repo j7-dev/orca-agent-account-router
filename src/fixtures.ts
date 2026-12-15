@@ -161,3 +161,22 @@ export const staleAccount: RouterState = {
       : p
   )
 }
+
+/** 沒有聚焦的 workspace（帳號已設定好）。 */
+export const unfocused: RouterState = {
+  ...sample,
+  workspace: null,
+  workspaceNote: '目前沒有聚焦的 workspace',
+  providers: sample.providers.map((p) => ({ ...p, current: null }))
+}
+
+/** 聚焦的 workspace 本身就是 bot「UI 主管」。 */
+export const onBot: RouterState = {
+  ...sample,
+  workspace: { workspaceId: 'bot-ui', name: 'UI 主管', path: '/home/me/.orca/bots/ui', gitRoot: null },
+  providers: sample.providers.map((p) =>
+    p.id === 'claude'
+      ? { ...p, current: { source: 'direct', email: 'team@example.com', matchedPath: '/home/me/.orca/bots/ui', detail: '直接綁定此目錄', warning: null } }
+      : p
+  )
+}

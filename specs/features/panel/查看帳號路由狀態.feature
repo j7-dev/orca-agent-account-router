@@ -1,11 +1,13 @@
 @query
 Feature: 查看帳號路由狀態
   作為 使用者
-  我要 在「Agent 帳號」面板看到聚焦的 workspace 每種 agent 用哪個帳號、為什麼，以及所有 bot / 專案 / 其他目錄的綁定
+  我要 在「Agent 帳號」面板的「目前」檢視（預設）看到聚焦的 workspace 每種 agent 用哪個帳號、為什麼，並切到「管理」檢視查看所有 bot / 專案 / 其他目錄的綁定
   以便 確認帳號從哪來並就地修改
 
   # 觸發：panel request `state.get`（面板開啟、聚焦 workspace 改變、收到 `state.changed` 時都會呼叫）。
   # 回傳 RouterState（src/protocol.ts）。畫面規則來自 src/panel.tsx。
+  # 版面：頂端「目前 / 管理」切換，預設「目前」。「目前」只顯示健康警告與聚焦 workspace 的帳號、綁定此目錄 / 整個專案 / 此 bot；
+  # 「管理」顯示 Bots / 專案 / 其他目錄 / 帳號分頁、啟動紀錄與優先順序說明。兩種檢視讀同一份 RouterState。
 
   Background:
     Given 本機環境為：

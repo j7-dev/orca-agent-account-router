@@ -52,9 +52,10 @@ Requirements: Orca 1.4.248 or later on macOS, Linux or Windows, and Claude Code 
 
 ## Using it
 
-- **Panel → agent tab (Claude Code / Codex)**: the focused workspace's account and why it was picked. Pickers bind this folder or the whole project.
-- **Bots / Projects / Other folders**: one picker per row; choose *(unbound)* to remove a binding (removing a path that has no binding also succeeds). *Other folders* takes any absolute path. Agents without per-folder binding (Antigravity) are rejected.
-- **Accounts**: add an account (opens the sign-in page in your browser), or re-login one whose session expired. A Codex re-login must use the same email. Disabling the plugin stops any setup job in progress.
+- The panel has a **Current / Manage** switch at the top; it opens on **Current**.
+- **Current**: only the focused workspace, with each agent's (Claude Code / Codex) account and why it was picked. Pickers bind this folder or the whole project, or the bot itself when the workspace is an Orca bot.
+- **Manage → Bots / Projects / Other folders**: one picker per row; choose *(unbound)* to remove a binding (removing a path that has no binding also succeeds). *Other folders* takes any absolute path. Agents without per-folder binding (Antigravity) are rejected.
+- **Manage → Accounts**: add an account (opens the sign-in page in your browser), or re-login one whose session expired. A Codex re-login must use the same email. Disabling the plugin stops any setup job in progress.
 - Bindings apply to agents started **after** the change. Agents that are already running keep their account.
 - If you remove the plugin, Claude Code bindings stay in ccswap (so `ccswap run` in a terminal still uses them; `ccswap unmap <path>` removes one). Codex bindings live in the plugin's storage and go with it.
 

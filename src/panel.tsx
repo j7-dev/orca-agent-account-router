@@ -1,6 +1,7 @@
-// The panel: for each agent ccswap manages (Claude Code, Codex, Antigravity), which account the
-// focused workspace, each bot, each project and each other folder uses, with a picker to bind
-// or unbind each. No build step: Orca compiles it on load.
+// The panel, in two views. 「目前」: the focused workspace — which account each agent ccswap manages
+// (Claude Code, Codex, Antigravity) uses there and why, with pickers to bind this folder, its
+// project or, when it is a bot, that bot. 「管理」: every bot, project, other folder and account,
+// the launch log. No build step: Orca compiles it on load.
 import {
   atom,
   Badge,
@@ -27,6 +28,7 @@ import {
   Table,
   Tabs,
   Text,
+  type OrcaNode,
   type PanelContext
 } from 'orca'
 import './protocol'
@@ -39,6 +41,9 @@ const busy = atom(false)
 const failure = atom<string | null>(null)
 const provider = atom<Provider>('provider', 'claude', { persist: 'plugin' })
 const tab = atom('tab', 'bots', { persist: 'plugin' })
+/** 「目前」or「管理」. Not persisted: opening the panel always starts on the focused workspace. */
+type View = 'current' | 'manage'
+const view = atom<View>('view', 'current')
 const newPath = atom('newPath', '')
 const newEmail = atom('newEmail', '')
 const loginCode = atom('loginCode', '')
@@ -256,15 +261,24 @@ function Overview(props: { s: RouterState }) {
               { label: '主機', value: r.hostId, code: true }
             ]}
           />
-          <Text muted size="xs">下方 Bots、專案與其他目錄列的是本機的設定，不適用於這個 workspace。</Text>
+          <Text muted size="xs">「管理」裡的 Bots、專案與其他目錄是本機的設定，不適用於這個 workspace。</Text>
         </Stack>
       </Callout>
     )
   }
   if (!w) {
+    const note = props.s.workspaceNote
     return (
       <Card title="目前 workspace">
-        <Text muted>{props.s.workspaceNote ?? '—'}</Text>
+        <Stack gap="sm">
+          <Text>目前沒有聚焦的 workspace</Text>
+          {note && note !== '目前沒有聚焦的 workspace' ? <Text muted size="xs">{note}</Text> : null}
+          <Row>
+            <Button variant="outline" onPress={() => set(view, 'manage')}>
+              管理全部綁定
+            </Button>
+          </Row>
+        </Stack>
       </Card>
     )
   }
@@ -293,6 +307,10 @@ function Current(props: { s: RouterState; p: ProviderState }) {
   if (!w || !p.current) return null
   const c = p.current
   const ownBinding = c.source === 'direct' || c.source === 'project' || c.source === 'ancestor'
+  const project = w.gitRoot && w.gitRoot !== w.path ? w.gitRoot : null
+  // The workspace is an Orca bot (or a worktree of one): its binding menu is that bot's.
+  const bot = props.s.bots.find((b) => samePath(b.path, w.path) || (project !== null && samePath(b.path, project))) ?? null
+  const botIsHere = bot !== null && samePath(bot.path, w.path)
   return (
     <Stack gap="sm">
       <KeyValue
@@ -303,16 +321,29 @@ function Current(props: { s: RouterState; p: ProviderState }) {
       />
       {c.warning ? (
         <Callout tone="warning" title="帳號可能無法使用">
-          <Text size="xs">{c.warning}。啟動時仍會用這個帳號；請到「帳號」分頁重新登入，或改綁其他帳號。</Text>
+          <Text size="xs">{c.warning}。啟動時仍會用這個帳號；請到「管理」的「帳號」分頁重新登入，或改綁其他帳號。</Text>
         </Callout>
       ) : null}
       {c.source === 'deepseek' ? <Text muted size="xs">DeepSeek 規則優先於帳號綁定（~/.config/claude-router/deepseek-*）。</Text> : null}
-      <Text size="xs" weight="medium">綁定此目錄</Text>
-      <Picker p={p} label={`此目錄的 ${p.label} 帳號`} path={w.path} email={c.source === 'direct' ? c.email : null} />
-      {w.gitRoot && w.gitRoot !== w.path ? (
+      {bot ? (
+        <Stack gap="xs">
+          <Row gap="xs">
+            <Text size="xs" weight="medium">{`綁定此 bot「${bot.name}」`}</Text>
+            {bot.deepseek && p.id === 'claude' ? <Badge tone="warning">DeepSeek</Badge> : null}
+          </Row>
+          <Picker p={p} label={`${bot.name} 的 ${p.label} 帳號`} path={bot.path} email={emailAt(p, bot.path)} />
+        </Stack>
+      ) : null}
+      {botIsHere ? null : (
+        <Stack gap="xs">
+          <Text size="xs" weight="medium">綁定此目錄</Text>
+          <Picker p={p} label={`此目錄的 ${p.label} 帳號`} path={w.path} email={c.source === 'direct' ? c.email : null} />
+        </Stack>
+      )}
+      {project && !(bot && !botIsHere) ? (
         <Stack gap="xs">
           <Text size="xs" weight="medium">綁定整個專案（原 repo，含所有 worktree）</Text>
-          <Picker p={p} label={`專案的 ${p.label} 帳號`} path={w.gitRoot} email={c.source === 'project' ? c.email : null} />
+          <Picker p={p} label={`專案的 ${p.label} 帳號`} path={project} email={c.source === 'project' ? c.email : null} />
         </Stack>
       ) : null}
       {ownBinding && c.matchedPath ? (
@@ -473,20 +504,50 @@ function Accounts(props: { s: RouterState; p: ProviderState }) {
   )
 }
 
-function ProviderView(props: { s: RouterState; p: ProviderState }) {
+function ProviderNote(props: { p: ProviderState }) {
+  const { p } = props
+  if (!p.note) return null
+  return (
+    <Callout tone={p.supported ? 'neutral' : 'warning'} title={p.supported ? `${p.label} 說明` : `${p.label} 無法依目錄綁定`}>
+      <Text size="xs">{p.note}</Text>
+    </Callout>
+  )
+}
+
+/** One tab per agent, sharing the selected agent between both views. */
+function AgentTabs(props: { s: RouterState; render: (p: ProviderState) => OrcaNode }) {
+  return (
+    <Tabs label="Agent" value={read(provider)} onChange={(v) => set(provider, v as Provider)}>
+      {props.s.providers.map((p) => (
+        <Tab key={p.id} value={p.id} label={p.label}>
+          {props.render(p)}
+        </Tab>
+      ))}
+    </Tabs>
+  )
+}
+
+/** 「目前」: one agent's account in the focused workspace and its binding menus. */
+function CurrentProvider(props: { s: RouterState; p: ProviderState }) {
   const { s, p } = props
   return (
     <Stack gap="md">
-      {p.note ? (
-        <Callout tone={p.supported ? 'neutral' : 'warning'} title={p.supported ? `${p.label} 說明` : `${p.label} 無法依目錄綁定`}>
-          <Text size="xs">{p.note}</Text>
-        </Callout>
-      ) : null}
+      <ProviderNote p={p} />
       {p.supported && s.workspace ? (
         <Card title={`目前 workspace 的 ${p.label} 帳號`}>
           <Current s={s} p={p} />
         </Card>
       ) : null}
+    </Stack>
+  )
+}
+
+/** 「管理」: one agent's bindings for every bot, project and other folder, and its accounts. */
+function ManageProvider(props: { s: RouterState; p: ProviderState }) {
+  const { s, p } = props
+  return (
+    <Stack gap="md">
+      <ProviderNote p={p} />
       <Tabs label={`${p.label} 綁定`} value={read(tab)} onChange={(v) => set(tab, v)}>
         <Tab value="bots" label="Bots">
           <Bots s={s} p={p} />
@@ -501,6 +562,48 @@ function ProviderView(props: { s: RouterState; p: ProviderState }) {
           <Accounts s={s} p={p} />
         </Tab>
       </Tabs>
+    </Stack>
+  )
+}
+
+function CurrentView(props: { s: RouterState }) {
+  const { s } = props
+  if (!s.setup.ready) return null
+  return (
+    <Stack gap="md">
+      <Overview s={s} />
+      {s.workspace ? <AgentTabs s={s} render={(p) => <CurrentProvider s={s} p={p} />} /> : null}
+    </Stack>
+  )
+}
+
+function ManageView(props: { s: RouterState }) {
+  const { s } = props
+  return (
+    <Stack gap="md">
+      {s.remote ? (
+        <Text muted size="xs">
+          目前 workspace 在{s.remote.hostLabel}上；以下是本機的設定，不適用於它。
+        </Text>
+      ) : null}
+      <AgentTabs s={s} render={(p) => <ManageProvider s={s} p={p} />} />
+      <Collapsible title={`啟動紀錄（${s.launches.length}）`}>
+        <Launches s={s} />
+      </Collapsible>
+      <Text muted size="xs">
+        優先順序：DeepSeek 規則（Claude）&gt; 目錄/專案綁定 &gt; 沿用派出它的上層 workspace &gt; 預設帳號。已知 {s.health.known} 個 workspace 的上下層。
+      </Text>
+    </Stack>
+  )
+}
+
+/** Shown on top of both views: running jobs, first-run setup, health warnings. */
+function Notices(props: { s: RouterState }) {
+  return (
+    <Stack gap="md">
+      <JobCard s={props.s} />
+      <SetupCard s={props.s} />
+      <Health s={props.s} />
     </Stack>
   )
 }
@@ -536,7 +639,6 @@ function Launches(props: { s: RouterState }) {
 export default function Panel() {
   const s = read(state)
   const err = read(failure)
-  const current = read(provider)
   return (
     <Stack gap="md">
       <Row justify="between">
@@ -559,25 +661,20 @@ export default function Panel() {
       {!s ? (
         <Spinner label="讀取中" />
       ) : (
-        <Stack gap="md">
-          <JobCard s={s} />
-          <SetupCard s={s} />
-          <Health s={s} />
-          {s.setup.ready ? <Overview s={s} /> : null}
-          <Tabs label="Agent" value={current} onChange={(v) => set(provider, v as Provider)}>
-            {s.providers.map((p) => (
-              <Tab key={p.id} value={p.id} label={p.label}>
-                <ProviderView s={s} p={p} />
-              </Tab>
-            ))}
-          </Tabs>
-          <Collapsible title={`啟動紀錄（${s.launches.length}）`}>
-            <Launches s={s} />
-          </Collapsible>
-          <Text muted size="xs">
-            優先順序：DeepSeek 規則（Claude）&gt; 目錄/專案綁定 &gt; 沿用派出它的上層 workspace &gt; 預設帳號。已知 {s.health.known} 個 workspace 的上下層。
-          </Text>
-        </Stack>
+        <Tabs label="檢視" value={read(view)} onChange={(v) => set(view, v === 'manage' ? 'manage' : 'current')}>
+          <Tab value="current" label="目前">
+            <Stack gap="md">
+              <Notices s={s} />
+              <CurrentView s={s} />
+            </Stack>
+          </Tab>
+          <Tab value="manage" label="管理">
+            <Stack gap="md">
+              <Notices s={s} />
+              <ManageView s={s} />
+            </Stack>
+          </Tab>
+        </Tabs>
       )}
     </Stack>
   )
