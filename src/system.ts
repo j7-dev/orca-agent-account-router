@@ -1,20 +1,115 @@
 // Everything the worker reads from or runs on this machine: ccswap, Claude Code, the Orca CLI,
 // git, the bot folders, the DeepSeek rule files and an optional router script. Commands run
 // without a shell.
+//
+// All of it goes through `machine()`: the real one is the Node APIs below; tests swap in a fake
+// one (src/testkit.ts) with `useMachine`, so nothing here runs a real program under test.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile, readdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { normPath, parseMappings, parseRuleLines, type DeepseekRules, type Mapping } from './resolve'
 import type { Provider } from './providers'
 
-export const HOME = homedir()
+// ---------------------------------------------------------------- the machine
+
+export interface SpawnOptions {
+  cwd?: string
+  env?: Record<string, string | undefined>
+  stdio?: string[]
+  windowsVerbatimArguments?: boolean
+}
+
+export interface ReadableLike {
+  on(event: 'data', listener: (chunk: { toString(): string }) => void): void
+}
+
+/** The part of a spawned child system.ts and setup.ts use (as Node's ChildProcess has it). */
+export interface ChildLike {
+  stdout: ReadableLike
+  stderr: ReadableLike
+  stdin: { write(data: string): boolean; end(): void } | null
+  kill(): boolean
+  on(event: 'error', listener: (err: Error) => void): void
+  on(event: 'close', listener: (code: number | null) => void): void
+}
+
+export interface MachineTimers {
+  setTimeout(fn: () => void, ms: number): unknown
+  setInterval(fn: () => void, ms: number): unknown
+  clear(handle: unknown): void
+}
+
+/** Everything of this machine the plugin touches. */
+export interface Machine {
+  /** true for testkit's fakeMachine(); false for realMachine(). */
+  readonly fake: boolean
+  readonly platform: string
+  readonly home: string
+  readonly env: Record<string, string | undefined>
+  readonly execPath: string
+  readonly tmpdir: string
+  readonly path: { join(...parts: string[]): string; dirname(path: string): string; delimiter: string }
+  spawn(cmd: string, args: string[], options: SpawnOptions): ChildLike
+  exists(path: string): boolean
+  /** Rejects when the file is missing, as fs does. */
+  readFile(path: string): Promise<string>
+  readdir(path: string): Promise<string[]>
+  mkdtemp(prefix: string): Promise<string>
+  rm(path: string, options: { recursive?: boolean; force?: boolean }): Promise<void>
+  /** For the worker's long-lived timers only; run() keeps the global setTimeout. */
+  readonly timers: MachineTimers
+}
+
+const REAL: Machine = {
+  fake: false,
+  platform: process.platform,
+  home: homedir(), // once, at load, as `HOME` always was
+  env: process.env,
+  execPath: process.execPath,
+  get tmpdir() {
+    return tmpdir()
+  },
+  path: { join, dirname, delimiter },
+  spawn: (cmd, args, options) => spawn(cmd, args, options),
+  exists: (path) => existsSync(path),
+  readFile: (path) => readFile(path, 'utf8'),
+  readdir: (path) => readdir(path),
+  mkdtemp: (prefix) => mkdtemp(prefix),
+  rm: (path, options) => rm(path, options),
+  timers: {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clear: (handle) => {
+      clearInterval(handle as number)
+      clearTimeout(handle as number)
+    }
+  }
+}
+
+let current: Machine = REAL
+
+/** This machine, as Node sees it. */
+export const realMachine = (): Machine => REAL
+
+/** The machine in use: the real one, unless a test swapped it with useMachine. */
+export const machine = (): Machine => current
+
+const swapDir = () => ccswapDataDir()
+const rulesDir = () => machine().path.join(machine().home, '.config', 'claude-router')
+const botsDir = () => machine().path.join(machine().home, '.orca', 'bots')
+const routerLive = () => machine().path.join(machine().home, '.local', 'bin', 'claude')
+const routerMaster = () => machine().path.join(machine().home, '.local', 'share', 'claude-router', 'claude')
+const isWin = () => machine().platform === 'win32'
+
+export const HOME = REAL.home
 export const BOTS_DIR = join(HOME, '.orca', 'bots')
 /** ccswap's data folder (mappings.json, sequence.json), as ccswap's paths.get_backup_root()
  *  picks it: `$XDG_DATA_HOME/claude-swap` or `~/.local/share/claude-swap` on Linux (and WSL),
  *  `~/.claude-swap-backup` on macOS and Windows. */
-export function ccswapDataDir(platform: string = process.platform, env: Record<string, string | undefined> = process.env, home: string = HOME): string {
+export function ccswapDataDir(platform: string = machine().platform, env: Record<string, string | undefined> = machine().env, home: string = machine().home): string {
+  const { join } = machine().path
   if (platform === 'linux') {
     let xdg = env.XDG_DATA_HOME ?? ''
     if (xdg.startsWith('~')) xdg = home + xdg.slice(1)
@@ -23,40 +118,39 @@ export function ccswapDataDir(platform: string = process.platform, env: Record<s
   }
   return join(home, '.claude-swap-backup')
 }
-const SWAP_DIR = ccswapDataDir()
-const RULES_DIR = join(HOME, '.config', 'claude-router')
 export const ROUTER_LIVE = join(HOME, '.local', 'bin', 'claude')
 export const ROUTER_MASTER = join(HOME, '.local', 'share', 'claude-router', 'claude')
 
-const IS_WIN = process.platform === 'win32'
-
 function searchPath(): string[] {
+  const { home, env } = machine()
+  const { join, delimiter } = machine().path
   const extra = [
-    join(HOME, '.local', 'bin'), // uv / pipx tools, Claude Code's native installer
-    join(HOME, '.cargo', 'bin'), // older uv installs
+    join(home, '.local', 'bin'), // uv / pipx tools, Claude Code's native installer
+    join(home, '.cargo', 'bin'), // older uv installs
     '/opt/homebrew/bin',
     '/usr/local/bin',
     '/usr/bin',
     '/bin'
   ]
-  return [...new Set([...(process.env.PATH ?? '').split(delimiter).filter(Boolean), ...extra])]
+  return [...new Set([...(env.PATH ?? '').split(delimiter).filter(Boolean), ...extra])]
 }
 
 /** The environment children run with: a wider PATH, and CLAUDE_ROUTER_INNER so a router script
  *  installed as `claude` (an older setup) does not pick an account of its own. */
 export const childEnv = (extra: Record<string, string> = {}) => ({
-  ...process.env,
-  PATH: searchPath().join(delimiter),
+  ...machine().env,
+  PATH: searchPath().join(machine().path.delimiter),
   CLAUDE_ROUTER_INNER: '1',
   ...extra
 })
 
 export function findCli(name: string): string | null {
-  const names = IS_WIN ? [`${name}.exe`, `${name}.cmd`, name] : [name]
+  const m = machine()
+  const names = isWin() ? [`${name}.exe`, `${name}.cmd`, name] : [name]
   for (const dir of searchPath()) {
     for (const n of names) {
-      const full = join(dir, n)
-      if (existsSync(full)) return full
+      const full = m.path.join(dir, n)
+      if (m.exists(full)) return full
     }
   }
   return null
@@ -69,7 +163,20 @@ export function setCcswapPath(path: string): void {
   ccswapOverride = path
 }
 
-export const findCcswap = (): string | null => (ccswapOverride && existsSync(ccswapOverride) ? ccswapOverride : findCli('ccswap'))
+/** Uses `m` until the returned restore runs; restore puts back the previous machine and ccswap
+ *  path. The ccswap path set with setCcswapPath starts empty on `m`. */
+export function useMachine(m: Machine): () => void {
+  const prev = current
+  const prevOverride = ccswapOverride
+  current = m
+  ccswapOverride = null
+  return () => {
+    current = prev
+    ccswapOverride = prevOverride
+  }
+}
+
+export const findCcswap = (): string | null => (ccswapOverride && machine().exists(ccswapOverride) ? ccswapOverride : findCli('ccswap'))
 
 export interface RunResult {
   code: number | null
@@ -89,12 +196,13 @@ function winArg(word: string): string {
 
 /** `spawn`, except that a Windows `.cmd` / `.bat` (npm shims, `orca.cmd`) runs through cmd.exe:
  *  Node refuses to start those directly. */
-export function spawnCommand(cmd: string, args: string[], options: Parameters<typeof spawn>[2]): ReturnType<typeof spawn> {
-  if (IS_WIN && /\.(cmd|bat)$/i.test(cmd)) {
+export function spawnCommand(cmd: string, args: string[], options: SpawnOptions): ChildLike {
+  const m = machine()
+  if (isWin() && /\.(cmd|bat)$/i.test(cmd)) {
     const line = [cmd, ...args].map(winArg).join(' ')
-    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true })
+    return m.spawn(m.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true })
   }
-  return spawn(cmd, args, options)
+  return m.spawn(cmd, args, options)
 }
 
 /** Runs a command to the end, or kills it after `timeoutMs`; never rejects. */
@@ -109,13 +217,14 @@ export function run(cmd: string, args: string[], timeoutMs: number, options: Run
       clearTimeout(timer)
       resolve({ code, stdout, stderr })
     }
-    let child: ReturnType<typeof spawn>
+    let child: ChildLike
     try {
       child = spawnCommand(cmd, args, { cwd: options.cwd, env: childEnv(options.env), stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (err) {
       resolve({ code: null, stdout: '', stderr: String(err) })
       return
     }
+    // The global timer on purpose (not machine().timers): a timeout is real time, in tests too.
     const timer = setTimeout(() => {
       child.kill()
       stderr += `\n(timed out after ${timeoutMs} ms)`
@@ -136,9 +245,10 @@ export function run(cmd: string, args: string[], timeoutMs: number, options: Run
 /** Claude Code itself. The native installer keeps real binaries under
  *  ~/.local/share/claude/versions; `claude` on the PATH may be a router script. */
 export async function findClaude(): Promise<string | null> {
-  const versions = join(HOME, '.local', 'share', 'claude', 'versions')
+  const { join } = machine().path
+  const versions = join(machine().home, '.local', 'share', 'claude', 'versions')
   try {
-    const list = (await readdir(versions)).filter((v) => /^\d+\.\d+\.\d+$/.test(v))
+    const list = (await machine().readdir(versions)).filter((v) => /^\d+\.\d+\.\d+$/.test(v))
     list.sort((a, b) => {
       const pa = a.split('.').map(Number)
       const pb = b.split('.').map(Number)
@@ -172,7 +282,7 @@ export async function claudeLogin(): Promise<ClaudeLogin> {
 
 async function readText(path: string): Promise<string | null> {
   try {
-    return await readFile(path, 'utf8')
+    return await machine().readFile(path)
   } catch {
     return null
   }
@@ -189,7 +299,7 @@ export interface Account {
 }
 
 export async function readMappings(): Promise<Mapping[]> {
-  const text = await readText(join(SWAP_DIR, 'mappings.json'))
+  const text = await readText(machine().path.join(swapDir(), 'mappings.json'))
   if (!text) return []
   try {
     return parseMappings(JSON.parse(text))
@@ -200,7 +310,7 @@ export async function readMappings(): Promise<Mapping[]> {
 
 /** Account numbers and emails from ccswap's sequence.json: no network, so it is quick. */
 export async function readAccounts(): Promise<Account[]> {
-  const text = await readText(join(SWAP_DIR, 'sequence.json'))
+  const text = await readText(machine().path.join(swapDir(), 'sequence.json'))
   if (!text) return []
   try {
     const seq = JSON.parse(text) as { activeAccountNumber?: number; accounts?: Record<string, { email?: string }> }
@@ -294,21 +404,23 @@ export interface Bot {
 }
 
 export async function readBots(): Promise<Bot[]> {
+  const dir = botsDir()
+  const { join } = machine().path
   let slugs: string[]
   try {
-    slugs = await readdir(BOTS_DIR)
+    slugs = await machine().readdir(dir)
   } catch {
     return []
   }
   const bots: Bot[] = []
   for (const slug of slugs.sort()) {
-    const text = await readText(join(BOTS_DIR, slug, 'bot.json'))
+    const text = await readText(join(dir, slug, 'bot.json'))
     if (!text) continue
     try {
       const name = (JSON.parse(text) as { name?: unknown }).name
-      bots.push({ slug, name: typeof name === 'string' && name ? name : slug, path: join(BOTS_DIR, slug) })
+      bots.push({ slug, name: typeof name === 'string' && name ? name : slug, path: join(dir, slug) })
     } catch {
-      bots.push({ slug, name: slug, path: join(BOTS_DIR, slug) })
+      bots.push({ slug, name: slug, path: join(dir, slug) })
     }
   }
   return bots
@@ -317,15 +429,15 @@ export async function readBots(): Promise<Bot[]> {
 /** The bot a path lives in, the way the router finds it: ~/.orca/bots/<slug>/... */
 export function botSlugOf(path: string): string | null {
   const p = normPath(path)
-  const prefix = normPath(BOTS_DIR) + '/'
+  const prefix = normPath(botsDir()) + '/'
   if (!p.startsWith(prefix)) return null
   return path.replace(/\\/g, '/').slice(prefix.length).split('/')[0] || null
 }
 
 export async function readDeepseek(): Promise<DeepseekRules> {
   return {
-    paths: parseRuleLines((await readText(join(RULES_DIR, 'deepseek-paths'))) ?? '', HOME),
-    bots: parseRuleLines((await readText(join(RULES_DIR, 'deepseek-bots'))) ?? '', HOME)
+    paths: parseRuleLines((await readText(machine().path.join(rulesDir(), 'deepseek-paths'))) ?? '', machine().home),
+    bots: parseRuleLines((await readText(machine().path.join(rulesDir(), 'deepseek-bots'))) ?? '', machine().home)
   }
 }
 
@@ -350,16 +462,16 @@ const ROUTER_MARK = 'claude-account-router'
 const ENV_MARK = 'CLAUDE_ROUTER_ACCOUNT'
 
 export async function routerHealth(): Promise<RouterHealth> {
-  const live = await readText(ROUTER_LIVE)
+  const live = await readText(routerLive())
   if (!live || !live.includes(ROUTER_MARK)) {
     return { state: 'none', detail: '沒有路由器腳本（不需要：plugin 直接用 ccswap run 啟動）' }
   }
   if (!live.includes(ENV_MARK)) {
     return { state: 'outdated', detail: `舊版路由器腳本不認得 ${ENV_MARK}；在 Orca 終端機裡手動執行的 claude 可能用到別的帳號` }
   }
-  const master = await readText(ROUTER_MASTER)
+  const master = await readText(routerMaster())
   if (master !== null && master !== live) {
-    return { state: 'outdated', detail: `${ROUTER_LIVE} 與正本 ${ROUTER_MASTER} 不同（等 systemd 同步）` }
+    return { state: 'outdated', detail: `${routerLive()} 與正本 ${routerMaster()} 不同（等 systemd 同步）` }
   }
   return { state: 'ok', detail: '路由器腳本已安裝，也支援 plugin 指定帳號' }
 }
@@ -369,8 +481,9 @@ export async function routerHealth(): Promise<RouterHealth> {
 /** Where Orca keeps its CLI, newest first: next to the running Orca (this worker is started by
  *  Orca's own executable), where Orca registers it, then PATH. The PATH's plain `orca` on Linux
  *  can be the GNOME screen reader, so only Orca's `orca-ide` counts there. */
-export function orcaCliCandidates(platform: string = process.platform, execPath: string = process.execPath, env: Record<string, string | undefined> = process.env): string[] {
-  const home = env.HOME || env.USERPROFILE || HOME
+export function orcaCliCandidates(platform: string = machine().platform, execPath: string = machine().execPath, env: Record<string, string | undefined> = machine().env): string[] {
+  const { join, dirname } = machine().path
+  const home = env.HOME || env.USERPROFILE || machine().home
   const appDir = dirname(execPath)
   const out: string[] = []
   if (env.ORCA_CLI_COMMAND) out.push(env.ORCA_CLI_COMMAND)
@@ -391,16 +504,17 @@ export function orcaCliCandidates(platform: string = process.platform, execPath:
 }
 
 export async function findOrcaCli(): Promise<string | null> {
-  for (const c of orcaCliCandidates()) if (existsSync(c)) return c
-  const onPath = findCli(IS_WIN ? 'orca' : process.platform === 'linux' ? 'orca-ide' : 'orca')
+  const m = machine()
+  for (const c of orcaCliCandidates()) if (m.exists(c)) return c
+  const onPath = findCli(isWin() ? 'orca' : m.platform === 'linux' ? 'orca-ide' : 'orca')
   if (onPath) return onPath
-  if (process.platform === 'linux') {
+  if (m.platform === 'linux') {
     // An AppImage mounted by another Orca run.
     try {
-      for (const d of await readdir('/tmp')) {
+      for (const d of await m.readdir('/tmp')) {
         if (!d.startsWith('.mount_Orca')) continue
-        const bin = join('/tmp', d, 'resources', 'bin', 'orca-ide')
-        if (existsSync(bin)) return bin
+        const bin = m.path.join('/tmp', d, 'resources', 'bin', 'orca-ide')
+        if (m.exists(bin)) return bin
       }
     } catch {
       // no /tmp to look in

@@ -38,7 +38,15 @@ declare module 'node:os' {
 }
 
 declare module 'node:path' {
+  interface PlatformPath {
+    delimiter: string
+    join(...parts: string[]): string
+    dirname(path: string): string
+  }
   export const delimiter: string
   export function join(...parts: string[]): string
   export function dirname(path: string): string
+  /** Windows paths on any platform (testkit's winBox). */
+  export const win32: PlatformPath
+  export const posix: PlatformPath
 }

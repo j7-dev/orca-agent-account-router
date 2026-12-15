@@ -25,12 +25,15 @@ import {
   findClaude,
   findOrcaCli,
   listWorktreeIds,
+  machine,
   readAccounts,
+  realMachine,
   readBots,
   readDeepseek,
   routerHealth,
   type Bot,
-  type ClaudeLogin
+  type ClaudeLogin,
+  type MachineTimers
 } from './system'
 import { Topology, type Snapshot } from './topology'
 
@@ -43,7 +46,7 @@ const STATUS_ID = 'account'
 /** When the worker last tried to install ccswap by itself; at most once a day after a failure. */
 const AUTO_INSTALL_KEY = 'autoInstallAt'
 const DAY_MS = 24 * 60 * 60_000
-const POSIX = process.platform !== 'win32'
+const posix = () => machine().platform !== 'win32'
 
 const NO_RULES: DeepseekRules = { paths: [], bots: [] }
 
@@ -59,7 +62,8 @@ interface Cache {
   loginAt: number
 }
 
-let timers: ReturnType<typeof setInterval>[] = []
+/** The long-lived timers, with the timer API that made them (deactivate clears through it). */
+let timers: { api: MachineTimers; handles: unknown[] } | null = null
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const cache: Cache = {
@@ -155,8 +159,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
    *  the logins already on the machine to ccswap when they are not there yet. */
   async function autoSetup(): Promise<void> {
     // Never under `orca plugin test` (node:test sets NODE_TEST_CONTEXT): tests must not
-    // install anything or change ccswap.
-    if (setup.busy || process.env.NODE_TEST_CONTEXT || process.env.AGENT_ACCOUNT_ROUTER_NO_AUTOSETUP || process.env.CLAUDE_ACCOUNT_ROUTER_NO_AUTOSETUP) return
+    // install anything or change ccswap. On a fake machine (testkit) its own env decides, since
+    // all it can reach is the fake spawn; on any other machine the real process's env counts too.
+    const env = machine().env
+    const underTest = !!env.NODE_TEST_CONTEXT || (!machine().fake && !!realMachine().env.NODE_TEST_CONTEXT)
+    if (setup.busy || underTest || env.AGENT_ACCOUNT_ROUTER_NO_AUTOSETUP || env.CLAUDE_ACCOUNT_ROUTER_NO_AUTOSETUP) return
     if (!findCcswap()) {
       const last = await orca.storage.get(AUTO_INSTALL_KEY).catch(() => null)
       if (typeof last === 'number' && Date.now() - last < DAY_MS) return
@@ -359,7 +366,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const ccswap = findCcswap()
     // DeepSeek and "no binding" start as Orca (or a router script) would.
     const email = r.res.source !== 'deepseek' ? r.res.email : null
-    const command = email && ccswap && cache.runSupport[provider] ? wrapCommand(provider, event.command, ccswap, email, { posix: POSIX }) : null
+    const command = email && ccswap && cache.runSupport[provider] ? wrapCommand(provider, event.command, ccswap, email, { posix: posix() }) : null
     const how = !email ? '' : command ? '' : ccswap && cache.runSupport[provider] ? '（啟動指令格式不認得，未套用）' : '（ccswap 無法替此 agent 指定帳號，未套用）'
     void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: r.ws.name, email: command || provider === 'claude' ? r.res.email : null, source: r.res.source, detail: detail + how }).catch(() => {})
     void Promise.resolve().then(saveTopology)
@@ -462,7 +469,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.events.on('workspace.created', async ({ workspaceId }) => {
     // The parent may be recorded a moment after the workspace appears: ask twice.
     await topology.fetch(`id:${workspaceId}`)
-    setTimeout(() => void topology.fetch(`id:${workspaceId}`).then(saveTopology), 3000)
+    machine().timers.setTimeout(() => void topology.fetch(`id:${workspaceId}`).then(saveTopology), 3000)
     saveTopology()
   })
   orca.events.on('workspace.removed', ({ workspaceId }) => {
@@ -490,19 +497,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     .catch(() => {})
   void scan(false)
   // A short wait: `orca plugin check` mounts the worker for a moment and must not set up.
-  const first = setTimeout(() => void autoSetup().catch(() => {}), 15_000)
-  timers = [
-    first as unknown as ReturnType<typeof setInterval>,
-    setInterval(() => void reloadLocal().catch(() => {}), 30_000),
-    setInterval(() => void reloadAccounts().then(changed).catch(() => {}), 10 * 60_000),
-    setInterval(() => void scan(false), 5 * 60_000)
-  ]
+  const api = machine().timers
+  timers = {
+    api,
+    handles: [
+      api.setTimeout(() => void autoSetup().catch(() => {}), 15_000),
+      api.setInterval(() => void reloadLocal().catch(() => {}), 30_000),
+      api.setInterval(() => void reloadAccounts().then(changed).catch(() => {}), 10 * 60_000),
+      api.setInterval(() => void scan(false), 5 * 60_000)
+    ]
+  }
 }
 
 export function deactivate(): void {
-  for (const t of timers) {
-    clearInterval(t)
-    clearTimeout(t as unknown as ReturnType<typeof setTimeout>)
-  }
-  timers = []
+  if (timers) for (const t of timers.handles) timers.api.clear(t)
+  timers = null
 }

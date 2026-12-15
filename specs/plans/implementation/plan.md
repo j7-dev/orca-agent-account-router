@@ -326,11 +326,11 @@ deactivate()
 
 | 步驟 | 狀態 |
 |------|------|
-| 0-1 Machine 接縫 | [ ] |
-| 0-2 setup/worker 改經 Machine | [ ] |
-| 0-3 testkit | [ ] |
-| 0-4 等價測試與靜態守門 | [ ] |
-| 1-0 遷移 worker.test.ts | [ ] |
+| 0-1 Machine 接縫 | [x] |
+| 0-2 setup/worker 改經 Machine | [x] |
+| 0-3 testkit | [x] |
+| 0-4 等價測試與靜態守門 | [x] |
+| 1-0 遷移 worker.test.ts | [x] |
 | 1-A hook | [ ] |
 | 1-B binding | [ ] |
 | 1-C orca-events | [ ] |

@@ -5,12 +5,19 @@
 //    (Claude: `claude auth login` with CLAUDE_CONFIG_DIR, what `ccswap relogin` does too;
 //    Codex: `codex login` with CODEX_HOME): the CLI opens the browser itself, and the default
 //    login (~/.claude, ~/.codex) is never touched.
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { childEnv, spawnCommand, claudeLogin, findCcswap, findClaude, findCli, run, setCcswapPath, type RunResult } from './system'
+import {
+  childEnv,
+  spawnCommand,
+  claudeLogin,
+  findCcswap,
+  findClaude,
+  findCli,
+  machine,
+  run,
+  setCcswapPath,
+  type ChildLike,
+  type RunResult
+} from './system'
 import type { JobView } from './protocol'
 import { providerLabel, type Provider } from './providers'
 
@@ -37,7 +44,7 @@ function cleanLines(text: string): string[] {
 
 interface LiveJob {
   view: JobView
-  child: ReturnType<typeof spawn> | null
+  child: ChildLike | null
   cleanup: (() => Promise<void>) | null
 }
 
@@ -130,14 +137,14 @@ export class Setup {
     if (!findCcswap()) {
       // A custom UV_TOOL_BIN_DIR: ask uv where it put the command.
       const dir = (await run(uv, ['tool', 'dir', '--bin'], 30000)).stdout.trim()
-      const bin = dir && join(dir, process.platform === 'win32' ? 'ccswap.exe' : 'ccswap')
-      if (bin && existsSync(bin)) setCcswapPath(bin)
+      const bin = dir && machine().path.join(dir, machine().platform === 'win32' ? 'ccswap.exe' : 'ccswap')
+      if (bin && machine().exists(bin)) setCcswapPath(bin)
     }
   }
 
   /** The official uv installer (https://docs.astral.sh/uv/). It puts uv in ~/.local/bin. */
   private async installUv(job: LiveJob): Promise<string | null> {
-    if (process.platform === 'win32') {
+    if (machine().platform === 'win32') {
       await this.step(job, '安裝 uv…', 'powershell', ['-NoProfile', '-ExecutionPolicy', 'ByPass', '-c', 'irm https://astral.sh/uv/install.ps1 | iex'], INSTALL_MS)
     } else if (findCli('curl')) {
       await this.step(job, '安裝 uv…', 'sh', ['-c', 'curl -LsSf https://astral.sh/uv/install.sh | sh'], INSTALL_MS)
@@ -206,8 +213,9 @@ export class Setup {
     if (!ccswap) throw Object.assign(new Error('請先安裝 ccswap'), { code: 'unavailable' })
     if (!claude) throw Object.assign(new Error('找不到 Claude Code（claude）'), { code: 'unavailable' })
     const job = this.start('add', '新增 Claude 帳號')
-    const profile = await mkdtemp(join(tmpdir(), 'agent-account-router-'))
-    job.cleanup = () => rm(profile, { recursive: true, force: true })
+    const m = machine()
+    const profile = await m.mkdtemp(m.path.join(m.tmpdir, 'agent-account-router-'))
+    job.cleanup = () => m.rm(profile, { recursive: true, force: true })
     const env = { CLAUDE_CONFIG_DIR: profile }
     const args = ['auth', 'login', ...(email ? ['--email', email] : [])]
     this.signIn(job, claude, args, env, async () => {
@@ -232,8 +240,9 @@ export class Setup {
     if (!ccswap) throw Object.assign(new Error('請先安裝 ccswap'), { code: 'unavailable' })
     if (!codex) throw Object.assign(new Error('找不到 Codex CLI（codex）'), { code: 'unavailable' })
     const job = this.start('add', '新增 Codex 帳號')
-    const home = await mkdtemp(join(tmpdir(), 'codex-account-router-'))
-    job.cleanup = () => rm(home, { recursive: true, force: true })
+    const m = machine()
+    const home = await m.mkdtemp(m.path.join(m.tmpdir, 'codex-account-router-'))
+    job.cleanup = () => m.rm(home, { recursive: true, force: true })
     const env = { CODEX_HOME: home }
     this.signIn(job, codex, ['login', '-c', 'cli_auth_credentials_store="file"'], env, async () => {
       const r = await this.step(job, '把新的 Codex 登入加入 ccswap…', ccswap, ['codex', 'add'], 60000, env)
@@ -253,7 +262,7 @@ export class Setup {
   private signIn(job: LiveJob, cmd: string, args: string[], env: Record<string, string>, after: () => Promise<string>): void {
     job.view.message = '瀏覽器應該已開啟登入頁；登入後這裡會自動完成'
     this.log(job, `$ ${[cmd.split(/[\\/]/).pop(), ...args].join(' ')}`)
-    let child: ReturnType<typeof spawn>
+    let child: ChildLike
     try {
       child = spawnCommand(cmd, args, { env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (err) {
@@ -261,7 +270,9 @@ export class Setup {
       return
     }
     job.child = child
-    const timer = setTimeout(() => {
+    // machine().timers, so a test can run the 15 minutes out at once.
+    const timers = machine().timers
+    const timer = timers.setTimeout(() => {
       child.kill()
       void this.finish(job, 'failed', '登入逾時（15 分鐘）')
     }, LOGIN_MS)
@@ -275,11 +286,11 @@ export class Setup {
     child.stdout.on('data', onData)
     child.stderr.on('data', onData)
     child.on('error', (err) => {
-      clearTimeout(timer)
+      timers.clear(timer)
       void this.finish(job, 'failed', String(err))
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
+      timers.clear(timer)
       if (job.view.status !== 'running') return
       if (code !== 0) {
         void this.finish(job, 'failed', `登入沒有完成（結束代碼 ${code}）`)
