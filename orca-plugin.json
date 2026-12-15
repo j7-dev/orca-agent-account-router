@@ -1,0 +1,40 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "claude-account-router",
+  "name": "Agent Account Router",
+  "version": "0.2.0",
+  "description": "Pick which ccswap account (Claude Code, Codex, Antigravity) each project, folder and Orca bot uses. Workers dispatched from them use the same accounts.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "accounts",
+        "title": "Agent 帳號",
+        "icon": "agent",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "hooks": [
+      { "event": "agent.launch.before" }
+    ],
+    "events": [
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" },
+      { "on": "workspace.changed" }
+    ],
+    "statusBarItems": [
+      { "id": "account", "text": "帳號：—", "icon": "agent", "tooltip": "Agent 帳號路由" }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "storage:own" }
+  ]
+}

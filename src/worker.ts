@@ -1,0 +1,466 @@
+// The worker. It stays up while the plugin is on (it has a hook), and:
+//  - gets the machine ready by itself: installs ccswap when it is missing and puts the logins
+//    already there into it (setup.ts);
+//  - before Orca starts an agent anywhere (new tab, workspace create, CLI, automation,
+//    orchestration: dispatched workers too), works out the account for that agent's provider
+//    (Claude Code, Codex, Antigravity) and rewrites the launch to run as it through ccswap
+//    (command.ts); Claude also gets CLAUDE_ROUTER_ACCOUNT, for a router script;
+//  - answers the panel: what is bound where, and binds / unbinds.
+import type { OrcaWorkerApi } from 'orca/worker'
+import type { JsonValue } from 'orca/host'
+import './protocol'
+import type { AccountRow, BotRow, CurrentRow, LaunchRow, ProjectRow, ProviderState, RouterState, WorkspaceRow } from './protocol'
+import { wrapCommand } from './command'
+import { Bindings } from './bindings'
+import { PROVIDERS, isProvider, providerForAgent, providerLabel, type Provider } from './providers'
+import { describe, resolveAccount, type DeepseekRules, type Resolution } from './resolve'
+import { Setup } from './setup'
+import {
+  ccswapAccounts,
+  ccswapRunSupport,
+  claudeLogin,
+  findCcswap,
+  findCli,
+  findClaude,
+  findOrcaCli,
+  listWorktreeIds,
+  readAccounts,
+  readBots,
+  readDeepseek,
+  routerHealth,
+  type Bot,
+  type ClaudeLogin
+} from './system'
+import { Topology, type Snapshot } from './topology'
+
+const TOPOLOGY_KEY = 'topology'
+const LAUNCHES_KEY = 'launches'
+const MAX_LAUNCHES = 50
+/** Most of the hook's 2 s goes to asking Orca about a workspace it has not seen yet. */
+const HOOK_LOOKUP_MS = 1300
+const STATUS_ID = 'account'
+/** When the worker last tried to install ccswap by itself; at most once a day after a failure. */
+const AUTO_INSTALL_KEY = 'autoInstallAt'
+const DAY_MS = 24 * 60 * 60_000
+const POSIX = process.platform !== 'win32'
+
+const NO_RULES: DeepseekRules = { paths: [], bots: [] }
+
+interface Cache {
+  accounts: Record<Provider, AccountRow[]>
+  runSupport: Record<Provider, boolean>
+  installed: Record<Provider, boolean>
+  bots: Bot[]
+  deepseek: DeepseekRules
+  focused: string | null
+  scanning: boolean
+  login: ClaudeLogin
+  loginAt: number
+}
+
+let timers: ReturnType<typeof setInterval>[] = []
+
+export default async function activate(orca: OrcaWorkerApi): Promise<void> {
+  const cache: Cache = {
+    accounts: { claude: [], codex: [], agy: [] },
+    runSupport: { claude: true, codex: false, agy: false },
+    installed: { claude: false, codex: false, agy: false },
+    bots: [],
+    deepseek: NO_RULES,
+    focused: null,
+    scanning: false,
+    login: { found: false, loggedIn: false, email: null },
+    loginAt: 0
+  }
+  let cliPath: string | null | undefined
+  const cli = async () => (cliPath !== undefined ? cliPath : (cliPath = await findOrcaCli()))
+  const topology = new Topology(cli)
+  const bindings = new Bindings(orca.storage)
+  const changed = () => orca.panels.post('state.changed', { at: Date.now() })
+  const saveTopology = () => void orca.storage.set(TOPOLOGY_KEY, topology.snapshot() as unknown as JsonValue).catch(() => {})
+
+  let lastJobStatus: string | null = null
+  const setup = new Setup(() => {
+    changed()
+    const status = setup.view?.status ?? null
+    if (lastJobStatus === 'running' && status !== 'running') {
+      // A step ended: ccswap, its accounts or the login may have changed.
+      cache.loginAt = 0
+      void reloadAll().then(changed).catch(() => {})
+    }
+    lastJobStatus = status
+  })
+
+  const resolveFor = (provider: Provider, workspaceId: string): { res: Resolution; ws: WorkspaceRow } | null => {
+    const { self, parents } = topology.places(workspaceId, cache.bots)
+    if (!self) return null
+    const rules = provider === 'claude' ? cache.deepseek : NO_RULES
+    const res = resolveAccount(self, parents, bindings.get(provider), rules)
+    return { res, ws: { workspaceId, name: self.name ?? null, path: self.path, gitRoot: self.gitRoot ?? null } }
+  }
+
+  // ------------------------------------------------------------------ reading the machine
+
+  async function reloadLocal(): Promise<void> {
+    const [, bots, deepseek, claudeAccounts] = await Promise.all([bindings.load(), readBots(), readDeepseek(), readAccounts()])
+    cache.bots = bots
+    cache.deepseek = deepseek
+    // Before the first `ccswap list` answers, ccswap's sequence.json lists Claude accounts.
+    if (!cache.accounts.claude.length) cache.accounts.claude = claudeAccounts
+  }
+
+  async function reloadAccounts(): Promise<void> {
+    const all = await ccswapAccounts()
+    if (all) cache.accounts = all
+    cache.runSupport = await ccswapRunSupport()
+    cache.installed = { claude: (await findClaude()) !== null, codex: findCli('codex') !== null, agy: findCli('agy') !== null }
+  }
+
+  async function reloadAll(): Promise<void> {
+    await reloadLocal()
+    await reloadAccounts()
+  }
+
+  async function freshLogin(): Promise<ClaudeLogin> {
+    if (Date.now() - cache.loginAt > 60_000) {
+      cache.login = await claudeLogin()
+      cache.loginAt = Date.now()
+    }
+    return cache.login
+  }
+
+  /** Installs ccswap unasked when it is missing (once a day at most after a failure), and adds
+   *  the logins already on the machine to ccswap when they are not there yet. */
+  async function autoSetup(): Promise<void> {
+    // Never under `orca plugin test` (node:test sets NODE_TEST_CONTEXT): tests must not
+    // install anything or change ccswap.
+    if (setup.busy || process.env.NODE_TEST_CONTEXT || process.env.CLAUDE_ACCOUNT_ROUTER_NO_AUTOSETUP) return
+    if (!findCcswap()) {
+      const last = await orca.storage.get(AUTO_INSTALL_KEY).catch(() => null)
+      if (typeof last === 'number' && Date.now() - last < DAY_MS) return
+      await orca.storage.set(AUTO_INSTALL_KEY, Date.now()).catch(() => {})
+      orca.log('ccswap is missing: installing it')
+      await setup.install()
+      return
+    }
+    let added = false
+    if (await setup.importCurrentQuietly(cache.accounts.claude.map((a) => a.email))) {
+      orca.log('added the current Claude Code login to ccswap')
+      added = true
+    }
+    if (await setup.importCodexQuietly(cache.accounts.codex.length)) {
+      orca.log('added the current Codex login to ccswap')
+      added = true
+    }
+    if (added) {
+      cache.loginAt = 0
+      await reloadAll()
+      changed()
+    }
+  }
+
+  async function scan(all: boolean): Promise<void> {
+    if (cache.scanning) return
+    cache.scanning = true
+    try {
+      const path = await cli()
+      const ids = path ? await listWorktreeIds(path) : []
+      await topology.refreshAll(all ? ids : ids.filter((id) => !topology.get(id)))
+      saveTopology()
+    } finally {
+      cache.scanning = false
+      changed()
+    }
+  }
+
+  async function updateStatusBar(): Promise<void> {
+    const id = cache.focused
+    if (id) await topology.ensureChain(id, 3000)
+    const parts: string[] = []
+    const tips: string[] = []
+    let bound = false
+    for (const p of PROVIDERS) {
+      if (!id || !cache.runSupport[p.id]) continue
+      const r = resolveFor(p.id, id)
+      if (!r) continue
+      if (r.res.source === 'deepseek') parts.push(`${p.label}: DeepSeek`)
+      else if (r.res.email) {
+        parts.push(`${p.label}: ${r.res.email.split('@')[0]}`)
+        bound = true
+      }
+      tips.push(`${p.label}：${r.res.email ?? (r.res.source === 'deepseek' ? 'DeepSeek' : '預設')}（${describe(r.res)}）`)
+    }
+    const text = parts.length ? parts.join(' · ') : '帳號：預設'
+    await orca.host
+      .call('statusBar.update', { id: STATUS_ID, text, tone: bound ? 'accent' : 'neutral', tooltip: tips.join('\n') || 'Agent 帳號路由' })
+      .catch(() => {})
+  }
+
+  async function appendLaunch(row: LaunchRow): Promise<void> {
+    const prev = await orca.storage.get(LAUNCHES_KEY)
+    const list = Array.isArray(prev) ? (prev as unknown as LaunchRow[]) : []
+    await orca.storage.set(LAUNCHES_KEY, [row, ...list].slice(0, MAX_LAUNCHES) as unknown as JsonValue)
+    changed()
+  }
+
+  function providerNote(p: Provider): string | null {
+    if (!findCcswap()) return null
+    if (p === 'agy' && !cache.runSupport.agy) {
+      return 'ccswap 目前只能切換 Antigravity 全機共用的登入，沒有「單一程序用指定帳號」的 agy run，所以無法依目錄綁定。ccswap 之後支援時這裡會自動啟用。'
+    }
+    if (p === 'codex' && !cache.runSupport.codex) return '這版 ccswap 沒有 codex run；請更新 ccswap（ccswap upgrade）。'
+    if (p === 'codex') return 'Codex 的目錄綁定存在 plugin 裡（ccswap 沒有 Codex 的 map）；只對 Orca 啟動的 Codex 生效。'
+    return null
+  }
+
+  async function state(workspaceId: string | null): Promise<RouterState> {
+    await reloadLocal()
+    let workspace: WorkspaceRow | null = null
+    let workspaceNote: string | null = null
+    if (workspaceId) {
+      await topology.ensureChain(workspaceId, 4000)
+      workspace = resolveFor('claude', workspaceId)?.ws ?? null
+      if (!workspace) workspaceNote = '還查不到這個 workspace 的路徑（Orca CLI 沒回應？）'
+    } else {
+      workspaceNote = '目前沒有聚焦的 workspace'
+    }
+
+    const providers: ProviderState[] = PROVIDERS.map((p) => {
+      const r = workspace ? resolveFor(p.id, workspace.workspaceId) : null
+      const current: CurrentRow | null = r ? { source: r.res.source, email: r.res.email, matchedPath: r.res.matchedPath, detail: describe(r.res) } : null
+      return {
+        id: p.id,
+        label: p.label,
+        supported: findCcswap() !== null && cache.runSupport[p.id],
+        note: providerNote(p.id),
+        installed: cache.installed[p.id],
+        accounts: cache.accounts[p.id],
+        bindings: [...bindings.get(p.id)].sort((a, b) => a.path.localeCompare(b.path)),
+        current
+      }
+    })
+
+    const bots: BotRow[] = cache.bots.map((b) => ({ ...b, deepseek: cache.deepseek.bots.includes(b.name) }))
+    let projects: ProjectRow[] = []
+    if (orca.host.has('project.list')) {
+      try {
+        const res = await orca.host.call('project.list', {})
+        projects = res.projects
+          .filter((p) => !p.hidden && (!p.hostId || p.hostId === 'local'))
+          .map((p) => ({ id: p.id, name: p.name, path: p.path }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+      } catch {
+        projects = []
+      }
+    }
+
+    const stored = await orca.storage.get(LAUNCHES_KEY)
+    const router = await routerHealth()
+    const ccswap = findCcswap()
+    const login = await freshLogin()
+    const anyAccounts = PROVIDERS.some((p) => cache.accounts[p.id].length > 0)
+    return {
+      providers,
+      workspace,
+      workspaceNote,
+      bots,
+      projects,
+      launches: Array.isArray(stored) ? (stored as unknown as LaunchRow[]) : [],
+      health: {
+        router: router.state,
+        routerDetail: router.detail,
+        ccswap: ccswap !== null,
+        orcaCli: (await cli()) !== null,
+        known: topology.size,
+        scanning: cache.scanning
+      },
+      setup: {
+        ccswap,
+        claude: login,
+        currentInCcswap: !!login.email && cache.accounts.claude.some((a) => a.email === login.email),
+        ready: ccswap !== null && anyAccounts,
+        job: setup.view
+      }
+    }
+  }
+
+  function checkPath(path: unknown): string {
+    if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) {
+      throw Object.assign(new Error('路徑必須是絕對路徑'), { code: 'invalid_params' })
+    }
+    return path.length > 1 ? path.replace(/\/+$/, '') : path
+  }
+
+  function checkProvider(provider: unknown): Provider {
+    if (!isProvider(provider)) throw Object.assign(new Error('不認得的 agent'), { code: 'invalid_params' })
+    return provider
+  }
+
+  // ------------------------------------------------------------------ the launch hook
+  orca.hooks.on('agent.launch.before', async (event, next) => {
+    const provider = providerForAgent(event.agent)
+    if (!provider) return
+    const id = event.workspaceId
+    if (!id) {
+      void appendLaunch({ at: Date.now(), provider, workspaceId: null, name: null, email: null, source: 'unknown', detail: '沒有 workspace：照原樣啟動' }).catch(() => {})
+      return
+    }
+    // Re-reading mappings.json keeps a binding made outside Orca (`ccswap map`) in effect at once.
+    if (provider === 'claude') await bindings.reloadClaude()
+    await topology.ensureChain(id, HOOK_LOOKUP_MS)
+    const r = resolveFor(provider, id)
+    if (!r) {
+      void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: null, email: null, source: 'unknown', detail: '查不到 workspace：照原樣啟動' }).catch(() => {})
+      return
+    }
+    const detail = describe(r.res)
+    const ccswap = findCcswap()
+    // DeepSeek and "no binding" start as Orca (or a router script) would.
+    const email = r.res.source !== 'deepseek' ? r.res.email : null
+    const command = email && ccswap && cache.runSupport[provider] ? wrapCommand(provider, event.command, ccswap, email, { posix: POSIX }) : null
+    const how = !email ? '' : command ? '' : ccswap && cache.runSupport[provider] ? '（啟動指令格式不認得，未套用）' : '（ccswap 無法替此 agent 指定帳號，未套用）'
+    void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: r.ws.name, email: command || provider === 'claude' ? r.res.email : null, source: r.res.source, detail: detail + how }).catch(() => {})
+    void Promise.resolve().then(saveTopology)
+    if (!email) return
+    if (!command) {
+      if (how) orca.log(`${provider} launch not rewritten: ${event.command.slice(0, 120)}`)
+      // A router script installed as `claude` still honours the account.
+      return provider === 'claude' ? next({ ...event, env: { ...event.env, CLAUDE_ROUTER_ACCOUNT: email, CLAUDE_ROUTER_VIA: detail } }) : undefined
+    }
+    const env: Record<string, string> = { ...event.env }
+    if (provider === 'claude') {
+      // CLAUDE_ROUTER_INNER: a router script installed as `claude` passes this one straight on.
+      Object.assign(env, { CLAUDE_ROUTER_ACCOUNT: email, CLAUDE_ROUTER_VIA: detail, CLAUDE_ROUTER_INNER: '1' })
+    }
+    return next({ ...event, command, env })
+  })
+
+  // ------------------------------------------------------------------ panel requests
+  orca.panels.handle('state.get', async ({ workspaceId }) => {
+    // Opening the panel is a good moment to finish setting the machine up.
+    void autoSetup().catch(() => {})
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('bind', async ({ workspaceId, provider, path, email }) => {
+    const p = checkProvider(provider)
+    const dir = checkPath(path)
+    if (!cache.accounts[p].some((a) => a.email === email)) {
+      await reloadAccounts()
+      if (!cache.accounts[p].some((a) => a.email === email)) {
+        throw Object.assign(new Error(`ccswap 沒有 ${providerLabel(p)} 帳號 ${email}`), { code: 'invalid_params' })
+      }
+    }
+    await bindings.bind(p, dir, email)
+    void updateStatusBar()
+    changed()
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('unbind', async ({ workspaceId, provider, path }) => {
+    await bindings.unbind(checkProvider(provider), checkPath(path))
+    void updateStatusBar()
+    changed()
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('setup.install', async ({ workspaceId }) => {
+    void setup.install()
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('account.add', async ({ workspaceId, provider, email }) => {
+    if (email !== undefined && email !== '' && !/^[^\s@]+@[^\s@]+$/.test(email)) {
+      throw Object.assign(new Error('email 格式不對'), { code: 'invalid_params' })
+    }
+    await setup.addAccount(checkProvider(provider), email || undefined)
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('account.relogin', async ({ workspaceId, provider, number, email }) => {
+    const p = checkProvider(provider)
+    if (!Number.isInteger(number) || number < 1) throw Object.assign(new Error('帳號編號不對'), { code: 'invalid_params' })
+    // Claude: ccswap relogin. Codex: signing in again refreshes the saved account in place.
+    if (p === 'claude') await setup.relogin(number)
+    else await setup.addAccount(p, email)
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('account.importAgy', async ({ workspaceId }) => {
+    void setup.importAgy()
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('job.code', async ({ workspaceId, code }) => {
+    if (typeof code !== 'string' || !code.trim() || code.length > 2000) {
+      throw Object.assign(new Error('請貼上登入頁顯示的代碼'), { code: 'invalid_params' })
+    }
+    setup.sendCode(code)
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('job.cancel', async ({ workspaceId }) => {
+    setup.cancel()
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('job.dismiss', async ({ workspaceId }) => {
+    setup.dismiss()
+    return state(workspaceId)
+  })
+
+  orca.panels.handle('refresh', async ({ workspaceId }) => {
+    cache.loginAt = 0
+    await reloadAll()
+    void scan(true)
+    return state(workspaceId)
+  })
+
+  // ------------------------------------------------------------------ events
+  orca.events.on('workspace.created', async ({ workspaceId }) => {
+    // The parent may be recorded a moment after the workspace appears: ask twice.
+    await topology.fetch(`id:${workspaceId}`)
+    setTimeout(() => void topology.fetch(`id:${workspaceId}`).then(saveTopology), 3000)
+    saveTopology()
+  })
+  orca.events.on('workspace.removed', ({ workspaceId }) => {
+    topology.forget(workspaceId)
+    saveTopology()
+  })
+  orca.events.on('workspace.changed', ({ context }) => {
+    cache.focused = context?.workspaceId ?? null
+    void updateStatusBar()
+  })
+
+  // ------------------------------------------------------------------ start
+  topology.load((await orca.storage.get(TOPOLOGY_KEY).catch(() => null)) as unknown as Snapshot | null)
+  await reloadLocal()
+  try {
+    cache.focused = (await orca.host.call('workspace.readContext', {}))?.workspaceId ?? null
+  } catch {
+    cache.focused = null
+  }
+  void reloadAccounts()
+    .then(() => {
+      changed()
+      return updateStatusBar()
+    })
+    .catch(() => {})
+  void scan(false)
+  // A short wait: `orca plugin check` mounts the worker for a moment and must not set up.
+  const first = setTimeout(() => void autoSetup().catch(() => {}), 15_000)
+  timers = [
+    first as unknown as ReturnType<typeof setInterval>,
+    setInterval(() => void reloadLocal().catch(() => {}), 30_000),
+    setInterval(() => void reloadAccounts().then(changed).catch(() => {}), 10 * 60_000),
+    setInterval(() => void scan(false), 5 * 60_000)
+  ]
+}
+
+export function deactivate(): void {
+  for (const t of timers) {
+    clearInterval(t)
+    clearTimeout(t as unknown as ReturnType<typeof setTimeout>)
+  }
+  timers = []
+}
