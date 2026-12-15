@@ -1,0 +1,60 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0}
+body{width:1600px;height:1000px;overflow:hidden;font-family:Inter,"Noto Sans CJK TC","Noto Sans TC",sans-serif;color:#eef0ff;
+ background:radial-gradient(1200px 800px at 85% 10%,#2a2f63 0,transparent 60%),radial-gradient(900px 700px at 0% 100%,#1b3a3a 0,transparent 55%),#0c0e1a}
+.wrap{position:absolute;inset:0;padding:110px 90px 110px 100px;display:flex;gap:56px;align-items:center}
+.left{flex:none;width:580px}
+.logo svg{width:150px;height:150px;display:block;margin-left:-12px}
+h1{font-size:76px;line-height:1.02;margin:34px 0 26px;font-weight:800;letter-spacing:-1.5px}
+p{font-size:31px;line-height:1.4;margin:0 0 40px;color:#b8bde0}
+.chips{display:flex;gap:14px;flex-wrap:wrap}
+.chip{font-size:24px;padding:10px 20px;border-radius:999px;background:#ffffff12;border:1px solid #ffffff22;color:#dfe2ff}
+.right{flex:1;height:520px;position:relative}
+.row{position:absolute;left:0;right:0;height:120px;display:flex;align-items:center;gap:0}
+.arrow{flex:none;width:90px;height:4px;margin:0 18px;border-radius:2px;position:relative;opacity:.9}
+.arrow:after{content:"";position:absolute;right:-4px;top:-8px;border:10px solid transparent;border-left:14px solid currentColor;border-right:0}
+.arrow.o{color:#f0a35e}.arrow.g{color:#6ee7b7}.arrow.b{color:#8b9cff}
+.dir{flex:none;width:280px;padding:22px 26px;border-radius:22px;background:#161a33;border:1px solid #ffffff1a;font-family:"JetBrains Mono","DejaVu Sans Mono",monospace;font-size:24px;color:#cfd3f5}
+.dir small{display:block;font-family:Inter,sans-serif;font-size:18px;color:#8a8fb8;margin-bottom:6px;letter-spacing:.5px;text-transform:uppercase}
+.acct{flex:none;display:flex;align-items:center;gap:14px;padding:16px 24px 16px 16px;border-radius:999px;font-size:24px;font-weight:600;color:#0c0e1a}
+.acct i{width:44px;height:44px;border-radius:50%;background:#0c0e1a55;display:block;position:relative}
+.acct i:before{content:"";position:absolute;left:14px;top:8px;width:16px;height:16px;border-radius:50%;background:#0c0e1aaa}
+.acct i:after{content:"";position:absolute;left:9px;top:27px;width:26px;height:12px;border-radius:13px 13px 0 0;background:#0c0e1aaa}
+.o{background:#f0a35e}.g{background:#6ee7b7}.b{background:#8b9cff}
+svg.lines{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+</style></head><body><div class="wrap">
+<div class="left"><div class="logo"><svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e2140"/><stop offset="1" stop-color="#0d0f1c"/>
+    </linearGradient>
+    <linearGradient id="hub" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f5ff"/><stop offset="1" stop-color="#b9bde8"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <rect x="16.5" y="16.5" width="479" height="479" rx="111.5" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
+  <g fill="none" stroke-width="22" stroke-linecap="round">
+    <path d="M168 256 C 250 256, 250 150, 340 150" stroke="#f0a35e"/>
+    <path d="M168 256 L 340 256" stroke="#6ee7b7"/>
+    <path d="M168 256 C 250 256, 250 362, 340 362" stroke="#8b9cff"/>
+  </g>
+  <circle cx="150" cy="256" r="46" fill="url(#hub)"/>
+  <circle cx="150" cy="256" r="18" fill="#1a1d38"/>
+  <circle cx="362" cy="150" r="34" fill="#f0a35e"/>
+  <circle cx="362" cy="256" r="34" fill="#6ee7b7"/>
+  <circle cx="362" cy="362" r="34" fill="#8b9cff"/>
+  <g fill="#0d0f1c" fill-opacity=".55">
+    <circle cx="362" cy="141" r="10"/><path d="M344 172 a18 14 0 0 1 36 0z"/>
+    <circle cx="362" cy="247" r="10"/><path d="M344 278 a18 14 0 0 1 36 0z"/>
+    <circle cx="362" cy="353" r="10"/><path d="M344 384 a18 14 0 0 1 36 0z"/>
+  </g>
+</svg></div>
+<h1>Agent Account<br>Router</h1>
+<p>A different Claude Code or Codex account for every project, folder and Orca bot. Dispatched workers keep it.</p>
+<div class="chips"><span class="chip">Claude Code</span><span class="chip">Codex</span><span class="chip">via ccswap</span></div></div>
+<div class="right">
+<div class="row" style="top:0px"><div class="dir"><small>Project</small>~/work/client</div><span class="arrow o"></span><div class="acct o"><i></i>client@example.com</div></div>
+<div class="row" style="top:200px"><div class="dir"><small>Folder</small>~/DEV</div><span class="arrow g"></span><div class="acct g"><i></i>me@example.com</div></div>
+<div class="row" style="top:400px"><div class="dir"><small>Orca bot</small>bots/ui</div><span class="arrow b"></span><div class="acct b"><i></i>team@example.com</div></div>
+</div></div></body></html>

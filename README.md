@@ -2,6 +2,8 @@
 
 **English** · [繁體中文](README.zh-TW.md)
 
+![Agent Account Router](assets/cover.png)
+
 An [Orca](https://github.com/stablyai/orca) plugin that lets each **project, folder and Orca bot** use its own **Claude Code** or **Codex** account. Workers that Orca dispatches (orchestration, automations, child worktrees) keep the account of the workspace that sent them.
 
 Accounts are managed by [ccswap](https://github.com/errhythm/ccswap), a third-party multi-account tool. The plugin installs and sets ccswap up for you.

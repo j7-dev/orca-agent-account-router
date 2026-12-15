@@ -2,6 +2,8 @@
 
 [English](README.md) · **繁體中文**
 
+![Agent Account Router](assets/cover.png)
+
 一個 [Orca](https://github.com/stablyai/orca) plugin：讓每個**專案、目錄、Orca bot** 使用各自的 **Claude Code** 或 **Codex** 帳號。Orca 派發出去的 worker（orchestration、automation、子 worktree）會沿用派它的上層 workspace 的帳號。
 
 帳號由第三方多帳號工具 [ccswap](https://github.com/errhythm/ccswap) 管理，plugin 會自動安裝並設定好。

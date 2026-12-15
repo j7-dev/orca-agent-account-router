@@ -8,6 +8,18 @@
   "license": "MIT",
   "repository": "https://github.com/j7-dev/orca-agent-account-router",
   "homepage": "https://github.com/j7-dev/orca-agent-account-router#readme",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Agent Account Router: projects, folders and Orca bots each mapped to their own Claude Code or Codex account"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-panel.png",
+      "alt": "The Agent Account Router panel in Orca showing the current workspace account, binding menus and Orca bots",
+      "caption": "See and change which account every agent will use"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.248"
   },
