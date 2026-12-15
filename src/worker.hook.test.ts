@@ -303,3 +303,98 @@ test(`${ROUTING} 綁定與上層沿用都只看同一種 agent 的綁定 — 上
   assert.deepEqual({ provider: row.provider, source: row.source, email: row.email }, { provider: 'codex', source: 'default', email: null })
   await finish(r)
 })
+
+// ---------------------------------------------------------------- Q3: DeepSeek only with a router script
+
+for (const [script, command, source, detail] of [
+  ['none', `${CCSWAP} run b@x.com --`, 'direct', '直接綁定此目錄'],
+  ['outdated', 'claude', 'deepseek', 'DeepSeek 規則（path:/home/u/DEV/client）']
+] as const) {
+  test(`${GROUP} 沒有路由器腳本時 DeepSeek 規則不生效，照綁定改寫 — 路由器腳本 ${script}`, async () => {
+    const r = await mount({ routerScript: script, files: { '/home/u/.config/claude-router/deepseek-paths': '/home/u/DEV/client\n' } })
+    const { decision } = await launch(r, 'claude', 'w1', 'claude')
+    assert.equal(kept(decision).command, command)
+    const [row] = await launches(r, 1)
+    assert.deepEqual(
+      { provider: row.provider, email: row.email, source: row.source, detail: row.detail },
+      { provider: 'claude', email: source === 'direct' ? 'b@x.com' : null, source, detail }
+    )
+    await finish(r)
+  })
+}
+
+// ---------------------------------------------------------------- Q5: a stale account still rewrites, with a warning
+
+for (const [state, accounts, detail] of [
+  ['不存在', [{ email: 'c@x.com' }, { email: 'a@x' }], '直接綁定此目錄（警告：ccswap 沒有此帳號）'],
+  ['需重新登入', [{ email: 'b@x.com', needsRelogin: true }, { email: 'c@x.com' }, { email: 'a@x' }], '直接綁定此目錄（警告：此帳號需要重新登入）']
+] as const) {
+  test(`${GROUP} 綁定帳號已不在 ccswap 或需要重新登入時仍照綁定改寫，啟動紀錄附加警告 — ${state}`, async () => {
+    const r = await mount({ accounts: { ...ACCOUNTS, claude: [...accounts] } })
+    const { decision } = await launch(r, 'claude', 'w1', 'claude')
+    const out = kept(decision)
+    assert.equal(out.command, `${CCSWAP} run b@x.com --`)
+    // ASM-6: the warning is for the launch log only, not for a router script.
+    assert.equal(out.env.CLAUDE_ROUTER_VIA, '直接綁定此目錄')
+    const [row] = await launches(r, 1)
+    assert.deepEqual({ provider: row.provider, email: row.email, source: row.source, detail: row.detail }, { provider: 'claude', email: 'b@x.com', source: 'direct', detail })
+    await finish(r)
+  })
+}
+
+test(`${GROUP} 綁定帳號已不在 ccswap 時警告附在未套用原因之前 — 沒有 codex run 的失效 Codex 帳號`, async () => {
+  const r = await mount({ runSupport: { codex: false }, accounts: { ...ACCOUNTS, codex: [] } })
+  const { decision } = await launch(r, 'codex', 'w1', 'codex')
+  assert.equal(kept(decision).command, 'codex')
+  const [row] = await launches(r, 1)
+  assert.equal(row.detail, '直接綁定此目錄（警告：ccswap 沒有此帳號）（ccswap 無法替此 agent 指定帳號，未套用）')
+  await finish(r)
+})
+
+test(`${GROUP} 綁定帳號已不在 ccswap 時附加警告 — ccswap 帳號清單還沒讀到時不警告（ASM-5）`, async () => {
+  // No sequence.json, and `ccswap list` has not answered: nothing is known about the accounts yet.
+  const r = await mount({ sequence: false, commands: [{ match: 'ccswap list --json', hang: true }] })
+  const claude = kept((await launch(r, 'claude', 'w1', 'claude')).decision)
+  assert.equal(claude.command, `${CCSWAP} run b@x.com --`)
+  await launch(r, 'codex', 'w1', 'codex')
+  const [codexRow, claudeRow] = await launches(r, 2)
+  assert.equal(claudeRow.detail, '直接綁定此目錄')
+  assert.ok(!codexRow.detail.includes('警告'), codexRow.detail)
+  await finish(r)
+})
+
+// ---------------------------------------------------------------- Q8: run support from the last detection
+
+for (const [name, stored, command] of [
+  ['storage 記錄 Codex 支援', { claude: true, codex: true, agy: false }, `env -u CODEX_HOME ${CCSWAP} codex run codex@x.com --`],
+  ['從未偵測過（預設 Codex 不支援）', undefined, 'codex']
+] as const) {
+  test(`${GROUP} 剛啟用、背景的 run 支援度偵測還沒完成時，沿用 storage 裡上次偵測的結果 — ${name}`, async () => {
+    const r = await mount(
+      { commands: [{ match: 'ccswap codex --help', hang: true }] },
+      { storage: { ...STORED, ...(stored ? { runSupport: stored } : {}) } }
+    )
+    const { decision } = await launch(r, 'codex', 'w1', 'codex')
+    assert.equal(kept(decision).command, command)
+    await finish(r)
+  })
+}
+
+// ---------------------------------------------------------------- Q9: Windows drops CODEX_HOME in the hook
+
+const ORCA_CODEX_HOME = 'C:\\Users\\me\\.orca\\codex-1'
+for (const [name, make, command, expected, codexHome] of [
+  ['Windows 上 Codex 改寫後不帶 CODEX_HOME', winBox, 'codex', 'C:\\Users\\me\\.local\\bin\\ccswap.exe codex run codex@x.com --', undefined],
+  ['POSIX 由 env -u 負責，環境變數照原樣（對照）', linuxBox, 'codex', `env -u CODEX_HOME ${CCSWAP} codex run codex@x.com --`, ORCA_CODEX_HOME],
+  ['Windows 上指令格式不認得、沒有改寫時環境變數照原樣（對照）', winBox, 'FOO=1 codex', 'FOO=1 codex', ORCA_CODEX_HOME]
+] as const) {
+  test(`${GROUP} Windows 上改寫 Codex 時，hook 從啟動環境變數移除 CODEX_HOME — ${name}`, async () => {
+    const r = await mount({}, {}, make)
+    const { decision } = await launch(r, 'codex', 'w1', command, { CODEX_HOME: ORCA_CODEX_HOME, OTHER: '1' })
+    const out = kept(decision)
+    assert.equal(out.command, expected)
+    assert.equal(out.env.CODEX_HOME, codexHome)
+    assert.equal(out.env.OTHER, '1')
+    await finish(r)
+  })
+}

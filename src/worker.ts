@@ -14,7 +14,7 @@ import { UNKNOWN_WORKSPACE_NOTE, findRemote, remoteAdvice, remoteHosts } from '.
 import { wrapCommand } from './command'
 import { Bindings } from './bindings'
 import { PROVIDERS, isProvider, providerForAgent, providerLabel, type Provider } from './providers'
-import { describe, isAbsolutePath, resolveAccount, type DeepseekRules, type Resolution } from './resolve'
+import { accountWarning, describe, isAbsolutePath, resolveAccount, type DeepseekRules, type Resolution } from './resolve'
 import { Setup } from './setup'
 import {
   ccswapAccounts,
@@ -33,12 +33,15 @@ import {
   routerHealth,
   type Bot,
   type ClaudeLogin,
-  type MachineTimers
+  type MachineTimers,
+  type RouterHealth
 } from './system'
 import { Topology, type Snapshot } from './topology'
 
 const TOPOLOGY_KEY = 'topology'
 const LAUNCHES_KEY = 'launches'
+/** The last run support detected (Q8): used at start-up until the background detection answers. */
+const RUN_SUPPORT_KEY = 'runSupport'
 const MAX_LAUNCHES = 50
 /** Most of the hook's 2 s goes to asking Orca about a workspace it has not seen yet. */
 const HOOK_LOOKUP_MS = 1300
@@ -50,12 +53,24 @@ const posix = () => machine().platform !== 'win32'
 
 const NO_RULES: DeepseekRules = { paths: [], bots: [] }
 
+/** A stored run support, or null when it is missing or not `{ claude, codex, agy }` booleans. */
+function storedRunSupport(v: unknown): Record<Provider, boolean> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  return PROVIDERS.every((p) => typeof o[p.id] === 'boolean') ? { claude: o.claude === true, codex: o.codex === true, agy: o.agy === true } : null
+}
+
 interface Cache {
   accounts: Record<Provider, AccountRow[]>
+  /** Where each list came from: nothing read yet, ccswap's sequence.json (Claude, no relogin
+   *  state) or `ccswap list`. No warnings about an account before its list is known (ASM-5). */
+  accountsFrom: Record<Provider, 'none' | 'sequence' | 'ccswap'>
   runSupport: Record<Provider, boolean>
   installed: Record<Provider, boolean>
   bots: Bot[]
   deepseek: DeepseekRules
+  /** The router script's state: DeepSeek rules only count when one is installed (Q3). */
+  router: RouterHealth
   focused: string | null
   scanning: boolean
   login: ClaudeLogin
@@ -68,10 +83,12 @@ let timers: { api: MachineTimers; handles: unknown[] } | null = null
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const cache: Cache = {
     accounts: { claude: [], codex: [], agy: [] },
+    accountsFrom: { claude: 'none', codex: 'none', agy: 'none' },
     runSupport: { claude: true, codex: false, agy: false },
     installed: { claude: false, codex: false, agy: false },
     bots: [],
     deepseek: NO_RULES,
+    router: { state: 'none', detail: '' },
     focused: null,
     scanning: false,
     login: { found: false, loggedIn: false, email: null },
@@ -117,28 +134,50 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return findRemote(remotes, workspaceId)
   }
 
+  /** DeepSeek rules apply to Claude only, and only through a router script (`ok` or `outdated`):
+   *  without one nothing would start DeepSeek, so the binding below is what really runs. */
+  const rulesFor = (provider: Provider): DeepseekRules => (provider === 'claude' && cache.router.state !== 'none' ? cache.deepseek : NO_RULES)
+
+  /** The warning for a bound account (Q5), or null. */
+  const warningFor = (provider: Provider, email: string | null): string | null =>
+    accountWarning(email, cache.accountsFrom[provider] === 'none' ? null : cache.accounts[provider])
+
   const resolveFor = (provider: Provider, workspaceId: string): { res: Resolution; ws: WorkspaceRow } | null => {
     const { self, parents } = topology.places(workspaceId, cache.bots)
     if (!self) return null
-    const rules = provider === 'claude' ? cache.deepseek : NO_RULES
-    const res = resolveAccount(self, parents, bindings.get(provider), rules)
+    const res = resolveAccount(self, parents, bindings.get(provider), rulesFor(provider))
     return { res, ws: { workspaceId, name: self.name ?? null, path: self.path, gitRoot: self.gitRoot ?? null } }
   }
 
   // ------------------------------------------------------------------ reading the machine
 
   async function reloadLocal(): Promise<void> {
-    const [, bots, deepseek, claudeAccounts] = await Promise.all([bindings.load(), readBots(), readDeepseek(), readAccounts()])
+    const [, bots, deepseek, claudeAccounts, router] = await Promise.all([bindings.load(), readBots(), readDeepseek(), readAccounts(), routerHealth()])
     cache.bots = bots
     cache.deepseek = deepseek
+    cache.router = router
     // Before the first `ccswap list` answers, ccswap's sequence.json lists Claude accounts.
     if (!cache.accounts.claude.length) cache.accounts.claude = claudeAccounts
+    if (cache.accountsFrom.claude === 'none' && claudeAccounts.length) cache.accountsFrom.claude = 'sequence'
   }
+
+  /** The stored run support equals cache.runSupport (so an unchanged detection writes nothing). */
+  let runSupportSaved = false
 
   async function reloadAccounts(): Promise<void> {
     const all = await ccswapAccounts()
-    if (all) cache.accounts = all
-    cache.runSupport = await ccswapRunSupport()
+    if (all) {
+      cache.accounts = all
+      cache.accountsFrom = { claude: 'ccswap', codex: 'ccswap', agy: 'ccswap' }
+    }
+    const support = await ccswapRunSupport()
+    const changedSupport = PROVIDERS.some((p) => support[p.id] !== cache.runSupport[p.id])
+    cache.runSupport = support
+    // Without ccswap nothing was detected: keep the last real answer for the next start.
+    if (findCcswap() && (changedSupport || !runSupportSaved)) {
+      runSupportSaved = true
+      void orca.storage.set(RUN_SUPPORT_KEY, support).catch(() => (runSupportSaved = false))
+    }
     cache.installed = { claude: (await findClaude()) !== null, codex: findCli('codex') !== null, agy: findCli('agy') !== null }
   }
 
@@ -266,7 +305,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
     const providers: ProviderState[] = PROVIDERS.map((p) => {
       const r = workspace ? resolveFor(p.id, workspace.workspaceId) : null
-      const current: CurrentRow | null = r ? { source: r.res.source, email: r.res.email, matchedPath: r.res.matchedPath, detail: describe(r.res) } : null
+      const current: CurrentRow | null = r ? { source: r.res.source, email: r.res.email, matchedPath: r.res.matchedPath, detail: describe(r.res), warning: warningFor(p.id, r.res.email) } : null
       return {
         id: p.id,
         label: p.label,
@@ -279,7 +318,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }
     })
 
-    const bots: BotRow[] = cache.bots.map((b) => ({ ...b, deepseek: cache.deepseek.bots.includes(b.name) }))
+    const deepseekBots = rulesFor('claude').bots
+    const bots: BotRow[] = cache.bots.map((b) => ({ ...b, deepseek: deepseekBots.includes(b.name) }))
     let projects: ProjectRow[] = []
     if (orca.host.has('project.list')) {
       try {
@@ -294,7 +334,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
 
     const stored = await orca.storage.get(LAUNCHES_KEY)
-    const router = await routerHealth()
+    // reloadLocal() above has just read it.
+    const router = cache.router
     const ccswap = findCcswap()
     const login = await freshLogin()
     const anyAccounts = PROVIDERS.some((p) => cache.accounts[p.id].length > 0)
@@ -368,7 +409,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const email = r.res.source !== 'deepseek' ? r.res.email : null
     const command = email && ccswap && cache.runSupport[provider] ? wrapCommand(provider, event.command, ccswap, email, { posix: posix() }) : null
     const how = !email ? '' : command ? '' : ccswap && cache.runSupport[provider] ? '（啟動指令格式不認得，未套用）' : '（ccswap 無法替此 agent 指定帳號，未套用）'
-    void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: r.ws.name, email: command || provider === 'claude' ? r.res.email : null, source: r.res.source, detail: detail + how }).catch(() => {})
+    // A stale account is still used (ccswap reports it at start-up); the log says so (Q5, ASM-6).
+    const warning = warningFor(provider, email)
+    const logged = detail + (warning ? `（警告：${warning}）` : '') + how
+    void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: r.ws.name, email: command || provider === 'claude' ? r.res.email : null, source: r.res.source, detail: logged }).catch(() => {})
     void Promise.resolve().then(saveTopology)
     if (!email) return
     if (!command) {
@@ -381,6 +425,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       // CLAUDE_ROUTER_INNER: a router script installed as `claude` passes this one straight on.
       Object.assign(env, { CLAUDE_ROUTER_ACCOUNT: email, CLAUDE_ROUTER_VIA: detail, CLAUDE_ROUTER_INNER: '1' })
     }
+    // Orca's own CODEX_HOME would win over the account ccswap sets. POSIX drops it in the command
+    // (`env -u CODEX_HOME`); Windows has no such command, so the hook drops it here (Q9).
+    if (provider === 'codex' && !posix()) delete env.CODEX_HOME
     return next({ ...event, command, env })
   })
 
@@ -394,6 +441,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('bind', async ({ workspaceId, provider, path, email }) => {
     const p = checkProvider(provider)
     const dir = checkPath(path)
+    // The panel greys these out too; a request sent straight to the worker must not bind either.
+    if (!findCcswap() || !cache.runSupport[p]) {
+      throw Object.assign(new Error(`ccswap 無法替 ${providerLabel(p)} 指定帳號，不能依目錄綁定`), { code: 'unavailable' })
+    }
     if (!cache.accounts[p].some((a) => a.email === email)) {
       await reloadAccounts()
       if (!cache.accounts[p].some((a) => a.email === email)) {
@@ -483,6 +534,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   // ------------------------------------------------------------------ start
   topology.load((await orca.storage.get(TOPOLOGY_KEY).catch(() => null)) as unknown as Snapshot | null)
+  const lastSupport = storedRunSupport(await orca.storage.get(RUN_SUPPORT_KEY).catch(() => null))
+  if (lastSupport) {
+    cache.runSupport = lastSupport
+    runSupportSaved = true
+  }
   await reloadLocal()
   try {
     cache.focused = (await orca.host.call('workspace.readContext', {}))?.workspaceId ?? null

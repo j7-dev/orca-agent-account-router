@@ -4,7 +4,7 @@
 //  - Codex, Antigravity: ccswap has no directory mappings for them, so the plugin keeps them in
 //    its own storage.
 import type { StorageApi } from 'orca/host'
-import type { Mapping } from './resolve'
+import { samePath, type Mapping } from './resolve'
 import type { Provider } from './providers'
 import { bind as ccswapMap, readMappings, unbind as ccswapUnmap } from './system'
 
@@ -45,14 +45,20 @@ export class Bindings {
     await this.storage.set(KEY, this.stored)
   }
 
+  /** Unbinding a path that has no binding succeeds and changes nothing. The binding is found by
+   *  normalized path (`C:\Work` and `c:/work` are one folder on Windows) and removed under the
+   *  spelling it was stored with. */
   async unbind(provider: Provider, path: string): Promise<void> {
+    if (provider === 'claude') await this.reloadClaude()
+    const hit = this.get(provider).find((m) => samePath(m.path, path))
+    if (!hit) return
     if (provider === 'claude') {
-      await ccswapUnmap(path)
+      await ccswapUnmap(hit.path)
       await this.reloadClaude()
       return
     }
     const next = { ...(this.stored[provider] ?? {}) }
-    delete next[path]
+    delete next[hit.path]
     this.stored = { ...this.stored, [provider]: next }
     await this.storage.set(KEY, this.stored)
   }

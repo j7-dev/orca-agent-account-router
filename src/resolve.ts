@@ -131,6 +131,15 @@ export function describe(r: Resolution): string {
   }
 }
 
+/** Why a bound account may not work: gone from ccswap, or it needs signing in again. `accounts`
+ *  is null while the list has not been read yet: no warning then. */
+export function accountWarning(email: string | null, accounts: readonly { email: string; needsRelogin: boolean }[] | null): string | null {
+  if (!email || !accounts) return null
+  const hit = accounts.find((a) => a.email === email)
+  if (!hit) return 'ccswap 沒有此帳號'
+  return hit.needsRelogin ? '此帳號需要重新登入' : null
+}
+
 /** Parses ~/.config/claude-router/deepseek-* : one entry a line, `#` comments, `~` for home. */
 export function parseRuleLines(text: string, home: string): string[] {
   return text

@@ -204,9 +204,8 @@ Feature: 啟動 agent 前改寫指令
         | d1 | /home/u/DEV/x  | deepseek | DeepSeek 規則（path:/home/u/DEV/x） |
         | n1 | /srv/nowhere   | default  | Orca 預設帳號輪替                 |
 
-  @pending
   Rule: 後置（狀態）- 沒有路由器腳本時 DeepSeek 規則不生效，照綁定改寫
-    # 裁決 Q3（新行為，待實作）。
+    # （裁決 Q3，v0.4.0 實作）。
 
     Example: 沒有路由器腳本時 DeepSeek 路徑下的綁定照常套用
       Given 路由器腳本狀態為 "none"
@@ -221,9 +220,8 @@ Feature: 啟動 agent 前改寫指令
         | provider | email   | source | detail         |
         | claude   | b@x.com | direct | 直接綁定此目錄 |
 
-  @pending
   Rule: 後置（狀態）- 綁定帳號已不在 ccswap 或需要重新登入時仍照綁定改寫（啟動會由 ccswap 報錯），啟動紀錄的來源說明附加警告
-    # 裁決 Q5（警告為新行為，待實作；照綁定改寫是現行行為）。警告文字：「（警告：ccswap 沒有此帳號）」或「（警告：此帳號需要重新登入）」。
+    # （裁決 Q5，v0.4.0 實作；照綁定改寫是既有行為）。警告文字：「（警告：ccswap 沒有此帳號）」或「（警告：此帳號需要重新登入）」。
 
     Scenario Outline: 失效帳號照樣改寫並警告
       Given ccswap 的 Claude 帳號 "b@x.com" 狀態為 "<state>"
@@ -266,7 +264,7 @@ Feature: 啟動 agent 前改寫指令
         | codex    |       | direct | 直接綁定此目錄（啟動指令格式不認得，未套用） |
 
   Rule: 後置（狀態）- 有綁定帳號但沒有 ccswap、或 ccswap 不支援該 agent 的 run 時不改寫，紀錄註明「ccswap 無法替此 agent 指定帳號」
-    # 「不支援」以目前已知的 run 支援度為準；剛啟用時的來源見下一條 @pending Rule（裁決 Q8）。
+    # 「不支援」以目前已知的 run 支援度為準；剛啟用時的來源見下一條 Rule（裁決 Q8）。
 
     Example: ccswap 不支援 codex run 時 Codex 不改寫
       Given 本機環境為：
@@ -280,9 +278,8 @@ Feature: 啟動 agent 前改寫指令
         | provider | email | source | detail                                             |
         | codex    |       | direct | 直接綁定此目錄（ccswap 無法替此 agent 指定帳號，未套用） |
 
-  @pending
   Rule: 後置（狀態）- 剛啟用、背景的 run 支援度偵測還沒完成時，沿用 storage 裡上次偵測的結果
-    # 裁決 Q8（新行為，待實作）。現行程式：偵測完成前 Codex / Antigravity 一律視為不支援。從未偵測過時才用預設（Claude 支援，其他不支援）。
+    # （裁決 Q8，v0.4.0 實作）。實作前：偵測完成前 Codex / Antigravity 一律視為不支援。從未偵測過時才用預設（Claude 支援，其他不支援）。
 
     Example: 剛啟用時 Codex 依上次結果改寫
       Given storage 記錄上次的 run 支援度為：
@@ -305,9 +302,8 @@ Feature: 啟動 agent 前改寫指令
         | codex | w1          | codex   |
       Then 啟動指令應為 "C:\Users\me\.local\bin\ccswap.exe codex run codex@x.com --"
 
-  @pending
   Rule: 後置（狀態）- Windows 上改寫 Codex 時，hook 從啟動環境變數移除 CODEX_HOME（取代 POSIX 的 `env -u`）
-    # 裁決 Q9（新行為，待實作）。
+    # （裁決 Q9，v0.4.0 實作）。
 
     Example: Windows 上 Codex 改寫後不帶 CODEX_HOME
       Given 本機環境為：

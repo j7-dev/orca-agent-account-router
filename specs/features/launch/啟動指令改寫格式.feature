@@ -90,7 +90,7 @@ Feature: 啟動指令改寫格式
       Then 改寫結果應為 "'/a b/ccswap' run a@x.com --"
 
   Rule: 後置（回應）- Windows：不加 `env -u`，路徑保留反斜線，需要引號時用雙引號（cmd.exe 與 PowerShell 都讀得懂）
-    # 裁決 Q9：指令格式不變（Windows 不加 env -u）；CODEX_HOME 改由 hook 從環境變數移除（見 啟動agent前改寫指令.feature 的 @pending Rule）。
+    # 裁決 Q9：指令格式不變（Windows 不加 env -u）；CODEX_HOME 改由 hook 從環境變數移除（見 啟動agent前改寫指令.feature 對應 Rule，v0.4.0 實作）。
 
     Scenario Outline: Windows 改寫
       Given ccswap 位於 "C:\Users\me\.local\bin\ccswap.exe"

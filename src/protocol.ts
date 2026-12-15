@@ -18,6 +18,8 @@ export interface CurrentRow {
   email: string | null
   matchedPath: string | null
   detail: string
+  /** The account is not in ccswap or needs signing in again (the launch still uses it), else null. */
+  warning: string | null
 }
 
 export interface WorkspaceRow {

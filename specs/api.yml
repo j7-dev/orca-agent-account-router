@@ -59,8 +59,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '503':
           description: |
-            unavailable。現行：找不到 ccswap（僅 Claude）。
-            【待實作 Q12】agent 不支援依目錄綁定（沒有 ccswap 或沒有該 agent 的 run）時一律回 unavailable，
+            unavailable（裁決 Q12，v0.4.0 實作）：agent 不支援依目錄綁定（沒有 ccswap 或沒有該 agent 的 run）時一律回 unavailable，
             訊息「ccswap 無法替 <agent> 指定帳號，不能依目錄綁定」；檢查順序 agent 種類 → 路徑 → 支援度 → 帳號。
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '502':
@@ -72,7 +71,7 @@ paths:
       operationId: unbind
       summary: 解除某目錄某種 agent 的綁定
       description: |
-        【待實作 Q13】用正規化路徑找既有綁定；沒有綁定時一律成功且不呼叫 ccswap；有綁定時以儲存時的寫法刪除。
+        （裁決 Q13，v0.4.0 實作）用正規化路徑找既有綁定；沒有綁定時一律成功且不呼叫 ccswap；有綁定時以儲存時的寫法刪除。
       requestBody:
         required: true
         content:
@@ -248,8 +247,9 @@ paths:
       summary: Orca 啟動 agent 前呼叫；可能改寫 command / env
       description: |
         回應 `continue`：event 不變（照原樣啟動）或 command / env 被改寫。永遠不 deny。
-        【待實作】Q2 沒有 Orca CLI 時以 workspace.list 補路徑；Q3 沒有路由器腳本時忽略 DeepSeek；Q5 失效帳號照改寫並在紀錄加警告；
-        Q6 路徑、上下層與 git 查詢共用 1.3 秒預算，逾時註明；Q8 啟用時沿用 storage 的 run 支援度；Q9 Windows 改寫 Codex 時從 env 移除 CODEX_HOME。
+        （v0.4.0 實作）Q3 沒有路由器腳本時忽略 DeepSeek；Q5 失效帳號照改寫並在紀錄加警告；Q8 啟用時沿用 storage 的 run 支援度；
+        Q9 Windows 改寫 Codex 時從 env 移除 CODEX_HOME（Orca 合併 env 的實際效果待 Windows 實機驗證）。
+        【待實作】Q2 沒有 Orca CLI 時以 workspace.list 補路徑；Q6 路徑、上下層與 git 查詢共用 1.3 秒預算，逾時註明。
         改寫規則見 specs/features/launch/。Claude 改寫時 env 加 CLAUDE_ROUTER_ACCOUNT / CLAUDE_ROUTER_VIA / CLAUDE_ROUTER_INNER=1；
         指令格式不認得時只加 CLAUDE_ROUTER_ACCOUNT / CLAUDE_ROUTER_VIA。
       requestBody:
@@ -380,14 +380,14 @@ components:
         plan: { type: [string, 'null'] }
     CurrentRow:
       type: object
-      required: [source, email, matchedPath, detail]
+      required: [source, email, matchedPath, detail, warning]
       properties:
         warning:
           type: [string, 'null']
-          description: '【待實作 Q5】ccswap 沒有此帳號 / 此帳號需要重新登入；沒有問題時為 null'
+          description: 'ccswap 沒有此帳號 / 此帳號需要重新登入；沒有問題、或帳號清單尚未讀到時為 null（裁決 Q5，v0.4.0 實作）'
         source:
           $ref: '#/components/schemas/Source'
-          description: '【待實作 Q3】沒有路由器腳本時不會是 deepseek'
+          description: '沒有路由器腳本時不會是 deepseek（裁決 Q3，v0.4.0 實作）'
         email: { type: [string, 'null'] }
         matchedPath: { type: [string, 'null'] }
         detail: { type: string }

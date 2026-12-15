@@ -23,14 +23,16 @@ Feature: 解除目錄綁定
 
     Example: 沒有 ccswap
       Given 本機沒有 ccswap
+      And 已有以下目錄綁定：
+        | provider | path         | email          |
+        | claude   | /home/me/DEV | me@example.com |
       When 使用者解除目錄綁定：
         | provider | path         |
         | claude   | /home/me/DEV |
       Then 操作失敗，錯誤碼為 "unavailable"，訊息為 "找不到 ccswap"
 
-  @pending
   Rule: 前置（狀態）- 解除一個本來就沒有綁定的路徑一律成功、不做任何改動；判斷「有沒有綁定」用正規化路徑比對
-    # 裁決 Q13（新行為，待實作）。現行程式：Claude 交給 ccswap unmap（可能報錯），Codex 用字串完全相同的 key 刪除。
+    # （裁決 Q13，v0.4.0 實作）。實作前：Claude 交給 ccswap unmap（可能報錯），Codex 用字串完全相同的 key 刪除。
     # 有綁定時刪除的是「儲存時的寫法」那一筆（Claude 以該寫法呼叫 ccswap unmap）；ccswap unmap 對存在的綁定失敗時仍回 action_failed。
 
     Scenario Outline: 沒有綁定時解除也成功

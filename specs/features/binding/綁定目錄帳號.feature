@@ -79,9 +79,8 @@ Feature: 綁定目錄帳號
       When 使用者在面板查看 "/home/me/DEV" 的 Antigravity 選單
       Then 選單停用應為 "是"
 
-  @pending
   Rule: 前置（狀態）- worker 也拒絕不支援依目錄綁定的 agent（沒有 ccswap、或 ccswap 沒有該 agent 的 run），錯誤碼 unavailable
-    # 裁決 Q12（新行為，待實作）。檢查順序：agent 種類 → 路徑 → 支援度 → 帳號。現行程式只有面板擋，直接送 request 仍會寫入。
+    # （裁決 Q12，v0.4.0 實作）。檢查順序：agent 種類 → 路徑 → 支援度 → 帳號。實作前只有面板擋，直接送 request 仍會寫入。
 
     Scenario Outline: 不支援的 agent 被 worker 拒絕
       Given 本機環境為：

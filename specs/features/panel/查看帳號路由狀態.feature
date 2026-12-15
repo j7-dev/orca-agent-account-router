@@ -149,9 +149,8 @@ Feature: 查看帳號路由狀態
         | /home/me/.orca/bots/ui |
         | /home/me/DEV           |
 
-  @pending
   Rule: 後置（回應）- 沒有路由器腳本時 bot 不標示 DeepSeek，目前帳號也不會是 DeepSeek（顯示的就是實際使用的帳號）
-    # 裁決 Q3（新行為，待實作）。
+    # （裁決 Q3，v0.4.0 實作）。
 
     Example: 沒有路由器腳本時不顯示 DeepSeek 徽章
       Given 路由器腳本狀態為 "none"

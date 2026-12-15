@@ -33,7 +33,7 @@ Feature: 帳號解析優先序
 
   Rule: 後置（回應）- 偵測到路由器腳本時 DeepSeek 規則最優先：路徑規則比對 workspace 路徑或其原 repo（含子目錄），bot 規則比對 bot 名稱
     # 裁決 Q3：「偵測到路由器腳本」= 路由器腳本狀態為 ok 或 outdated（~/.local/bin/claude 含 claude-account-router 標記）。
-    # 本 Rule 是現行行為的回歸保護（現行程式不看路由器腳本，一律套 DeepSeek）。
+    # 本 Rule 是回歸保護（v0.4.0 之前不看路由器腳本，一律套 DeepSeek）。
 
     Scenario Outline: 命中 DeepSeek 規則時不看任何帳號綁定
       Given 路由器腳本狀態為 "ok"
@@ -53,9 +53,8 @@ Feature: 帳號解析優先序
         | path | /home/u/DEV/client | /home/u/DEV/client/w  |         | path:/home/u/DEV/client | DeepSeek 規則（path:/home/u/DEV/client） |
         | bot  | PM bot             | /home/u/.orca/bots/pm | PM bot  | bot:PM bot              | DeepSeek 規則（bot:PM bot）              |
 
-  @pending
   Rule: 後置（回應）- 偵測不到路由器腳本時忽略 DeepSeek 規則，往下解析帳號綁定（面板與狀態列顯示的就是實際使用的帳號）
-    # 裁決 Q3（新行為，待實作）：路由器腳本狀態為 none 時，DeepSeek 規則不產生 deepseek 來源。
+    # （裁決 Q3，v0.4.0 實作）：路由器腳本狀態為 none 時，DeepSeek 規則不產生 deepseek 來源。
 
     Scenario Outline: 沒有路由器腳本時 DeepSeek 規則不生效
       Given 路由器腳本狀態為 "none"

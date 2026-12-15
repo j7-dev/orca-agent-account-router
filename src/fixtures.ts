@@ -20,7 +20,8 @@ const claude: ProviderState = {
     source: 'inherited',
     email: 'team@example.com',
     matchedPath: '/home/me/.orca/bots/ui',
-    detail: '沿用上層 workspace「UI 主管」（/home/me/.orca/bots/ui）'
+    detail: '沿用上層 workspace「UI 主管」（/home/me/.orca/bots/ui）',
+    warning: null
   }
 }
 
@@ -35,7 +36,7 @@ const codex: ProviderState = {
     { number: 2, email: 'client@example.com', active: false, needsRelogin: false, plan: 'plus' }
   ],
   bindings: [{ path: '/home/me/DEV/site', email: 'client@example.com' }],
-  current: { source: 'project', email: 'client@example.com', matchedPath: '/home/me/DEV/site', detail: '專案綁定（原 repo /home/me/DEV/site）' }
+  current: { source: 'project', email: 'client@example.com', matchedPath: '/home/me/DEV/site', detail: '專案綁定（原 repo /home/me/DEV/site）', warning: null }
 }
 
 const agy: ProviderState = {
@@ -46,7 +47,7 @@ const agy: ProviderState = {
   installed: false,
   accounts: [],
   bindings: [],
-  current: { source: 'default', email: null, matchedPath: null, detail: 'Orca 預設帳號輪替' }
+  current: { source: 'default', email: null, matchedPath: null, detail: 'Orca 預設帳號輪替', warning: null }
 }
 
 export const sample: RouterState = {

@@ -279,3 +279,51 @@ test(`${FOCUS} 沒有聚焦的 workspace 時狀態列顯示「帳號：預設」
   assert.deepEqual({ text: bar.text, tone: bar.tone }, { text: '帳號：預設', tone: 'neutral' })
   await finish(r)
 })
+
+// ---------------------------------------------------------------- Q8: run support survives a restart
+
+const START = '[orca-events/啟用plugin]'
+/** `ccswap codex --help` never answers: the background detection is still running. */
+const DETECTING: BoxOptions = { commands: [{ match: 'ccswap codex --help', hang: true }] }
+const supportOf = (s: { providers: { id: string; supported: boolean }[] }) => Object.fromEntries(s.providers.map((p) => [p.id, p.supported]))
+
+test(`${START} run 支援度每次偵測完就存進 storage；啟用時先載入上次的結果 — 啟用時載入上次的 run 支援度`, async () => {
+  const r = await mount(DETECTING, { storage: { runSupport: { claude: true, codex: true, agy: false } } })
+  const s = await r.worker.request('state.get', { workspaceId: null })
+  assert.deepEqual(supportOf(s), { claude: true, codex: true, agy: false })
+  await finish(r)
+})
+
+for (const [name, stored] of [
+  ['不是物件', 'x'],
+  ['缺欄位', { claude: true, codex: true }],
+  ['欄位不是 boolean', { claude: true, codex: 'yes', agy: false }]
+] as const) {
+  test(`${START} run 支援度每次偵測完就存進 storage；啟用時先載入上次的結果 — storage 的值${name}時用預設`, async () => {
+    const r = await mount(DETECTING, { storage: { runSupport: stored as never } })
+    const s = await r.worker.request('state.get', { workspaceId: null })
+    assert.deepEqual(supportOf(s), { claude: true, codex: false, agy: false })
+    await finish(r)
+  })
+}
+
+test(`${START} run 支援度每次偵測完就存進 storage；背景偵測完成後再更新 — 偵測結果寫回 storage`, async () => {
+  const r = await mount({ runSupport: { agy: true } }, { storage: { runSupport: { claude: true, codex: false, agy: false } } })
+  await waitFor(() => JSON.stringify(r.host.data().storage.runSupport) === JSON.stringify({ claude: true, codex: true, agy: true }))
+  const s = await r.worker.request('state.get', { workspaceId: null })
+  assert.deepEqual(supportOf(s), { claude: true, codex: true, agy: true })
+  await finish(r)
+})
+
+test(`${START} run 支援度每次偵測完就存進 storage — 從未偵測過時也寫入`, async () => {
+  const r = await mount()
+  await waitFor(() => JSON.stringify(r.host.data().storage.runSupport) === JSON.stringify({ claude: true, codex: true, agy: false }))
+  await finish(r)
+})
+
+test(`${START} run 支援度每次偵測完就存進 storage — 沒有 ccswap 時沒有偵測，上次的結果保留`, async () => {
+  const last = { claude: true, codex: true, agy: false }
+  const r = await mount({ ccswap: false }, { storage: { runSupport: last } })
+  assert.deepEqual(r.host.data().storage.runSupport, last)
+  await finish(r)
+})

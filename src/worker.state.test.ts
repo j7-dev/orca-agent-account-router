@@ -234,3 +234,78 @@ test(`${REFRESH} 在背景重新查詢每個未封存 workspace 的上下層，�
   assert.equal((await get(r)).health.scanning, false)
   await finish(r)
 })
+
+// ---------------------------------------------------------------- Q3: DeepSeek only with a router script
+
+const ROUTING = '[routing/帳號解析優先序]'
+/** routing/帳號解析優先序.feature's Background, on /home/u. */
+const ROUTING_BOX: BoxOptions = {
+  home: '/home/u',
+  env: { HOME: '/home/u', PATH: '/usr/local/bin:/usr/bin:/bin', AGENT_ACCOUNT_ROUTER_NO_AUTOSETUP: '1' },
+  accounts: { claude: [{ email: 'a@x' }, { email: 'b@x' }, { email: 'c@x' }] },
+  claudeBindings: { '/home/u/DEV': 'a@x', '/home/u/DEV/client': 'b@x', '/home/u/.orca/bots/pm': 'c@x' }
+}
+const ROUTING_KNOWN = [
+  { id: 'cw', path: '/home/u/DEV/client/w', name: 'w' },
+  { id: 'pm', path: '/home/u/.orca/bots/pm', name: 'PM bot' }
+]
+const RULES = {
+  path: { '/home/u/.config/claude-router/deepseek-paths': '/home/u/DEV/client\n' },
+  bot: { '/home/u/.config/claude-router/deepseek-bots': 'PM bot\n' }
+}
+
+for (const [kind, id, source, email, matched] of [
+  ['path', 'cw', 'ancestor', 'b@x', '/home/u/DEV/client'],
+  ['bot', 'pm', 'direct', 'c@x', '/home/u/.orca/bots/pm']
+] as const) {
+  test(`${ROUTING} 偵測不到路由器腳本時忽略 DeepSeek 規則，往下解析帳號綁定 — 沒有路由器腳本時 ${kind} 規則不生效`, async () => {
+    router = await mountRouter(
+      linuxBox({ ...ROUTING_BOX, routerScript: 'none', files: { '/home/u/.orca/bots/pm/bot.json': JSON.stringify({ name: 'PM bot' }), ...RULES[kind] } }),
+      { known: ROUTING_KNOWN }
+    )
+    await routerReady(router)
+    const c = provider(await get(router, id), 'claude').current
+    assert.deepEqual({ source: c?.source, email: c?.email, matchedPath: c?.matchedPath }, { source, email, matchedPath: matched })
+    await finish(router)
+  })
+}
+
+for (const script of ['ok', 'outdated'] as const) {
+  test(`${ROUTING} 偵測到路由器腳本時 DeepSeek 規則最優先 — 路由器腳本 ${script} 時 bot 規則仍生效（Q3 對照）`, async () => {
+    router = await mountRouter(
+      linuxBox({ ...ROUTING_BOX, routerScript: script, files: { '/home/u/.orca/bots/pm/bot.json': JSON.stringify({ name: 'PM bot' }), ...RULES.bot } }),
+      { known: ROUTING_KNOWN }
+    )
+    await routerReady(router)
+    const c = provider(await get(router, 'pm'), 'claude').current
+    assert.deepEqual({ source: c?.source, email: c?.email, detail: c?.detail }, { source: 'deepseek', email: null, detail: 'DeepSeek 規則（bot:PM bot）' })
+    await finish(router)
+  })
+}
+
+for (const [script, deepseek] of [['none', false], ['outdated', true]] as const) {
+  test(`${GROUP} 沒有路由器腳本時 bot 不標示 DeepSeek — 路由器腳本 ${script}`, async () => {
+    const r = await mount({ routerScript: script, files: { ...BOX.files, [`${HOME}/.config/claude-router/deepseek-bots`]: 'UI 主管\n' } })
+    const s = await get(r)
+    assert.deepEqual(s.bots, [{ slug: 'ui', name: 'UI 主管', path: `${HOME}/.orca/bots/ui`, deepseek }])
+    await finish(r)
+  })
+}
+
+// ---------------------------------------------------------------- Q5: the current account's warning (worker side)
+
+for (const [email, warning] of [
+  ['gone@example.com', 'ccswap 沒有此帳號'],
+  ['work@example.com', '此帳號需要重新登入'],
+  ['team@example.com', null]
+] as const) {
+  test(`${GROUP} 目前 workspace 用的帳號已不在 ccswap 或需要重新登入時，目前帳號附上警告 — ${email}`, async () => {
+    const r = await mount({ claudeBindings: { [`${HOME}/DEV`]: email } }, { known: [{ id: 'w1', path: `${HOME}/DEV`, name: 'dev' }] })
+    const s = await get(r, 'w1')
+    const c = provider(s, 'claude').current
+    assert.deepEqual({ source: c?.source, email: c?.email, warning: c?.warning }, { source: 'direct', email, warning })
+    // Nothing is bound for Codex there: no account, no warning.
+    assert.equal(provider(s, 'codex').current?.warning, null)
+    await finish(r)
+  })
+}

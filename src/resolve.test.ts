@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { deepseekFor, describe, matchMapping, parseMappings, parseRuleLines, resolveAccount, within } from './resolve'
+import { accountWarning, deepseekFor, describe, matchMapping, parseMappings, parseRuleLines, resolveAccount, within } from './resolve'
 
 const maps = [
   { path: '/home/u/DEV', email: 'a@x' },
@@ -171,3 +171,21 @@ test(`${ROUTING} 解析結果照樣回報已不在 ccswap 的帳號，不偷偷�
   const r = resolveAccount({ path: '/home/u/gone' }, [], [...maps, { path: '/home/u/gone', email: 'gone@x' }], noRules)
   assert.deepEqual({ source: r.source, email: r.email, matchedPath: r.matchedPath }, { source: 'direct', email: 'gone@x', matchedPath: '/home/u/gone' })
 })
+
+// ---------------------------------------------------------------- Q5: accountWarning
+
+const LIST = [
+  { email: 'me@example.com', needsRelogin: false },
+  { email: 'work@example.com', needsRelogin: true }
+]
+for (const [name, email, accounts, warning] of [
+  ['帳號不在 ccswap', 'gone@example.com', LIST, 'ccswap 沒有此帳號'],
+  ['帳號需要重新登入', 'work@example.com', LIST, '此帳號需要重新登入'],
+  ['帳號正常', 'me@example.com', LIST, null],
+  ['沒有綁定帳號', null, LIST, null],
+  ['帳號清單還沒讀到（ASM-5）', 'gone@example.com', null, null]
+] as const) {
+  test(`[launch/啟動agent前改寫指令] 綁定帳號已不在 ccswap 或需要重新登入時附加警告 — accountWarning：${name}`, () => {
+    assert.equal(accountWarning(email, accounts), warning)
+  })
+}

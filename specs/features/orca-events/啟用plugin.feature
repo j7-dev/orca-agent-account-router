@@ -26,7 +26,7 @@ Feature: 啟用 plugin
       Then 啟動指令應為 "/home/u/.local/bin/ccswap run c@x.com --"
 
   Rule: 後置（狀態）- 讀聚焦的 workspace（workspace.readContext，失敗視為沒有聚焦）；背景執行：讀 ccswap 帳號與 run 支援度後更新狀態列、掃描尚未認識的 workspace
-    # 裁決 Q8：偵測完成前改用 storage 裡上次的結果（見下一條 @pending Rule）。
+    # 裁決 Q8：偵測完成前改用 storage 裡上次的結果（見下一條 Rule）。
 
     Example: 啟用後狀態列顯示目前帳號
       Given Orca 聚焦的 workspace 為 "w1"，路徑 "/home/u/DEV/client"
@@ -38,9 +38,8 @@ Feature: 啟用 plugin
         | text              | tone   |
         | Claude Code: b    | accent |
 
-  @pending
   Rule: 後置（狀態）- run 支援度每次偵測完就存進 storage；啟用時先載入上次的結果，背景偵測完成後再更新
-    # 裁決 Q8（新行為，待實作）。從未偵測過時用預設：Claude 支援、Codex / Antigravity 不支援。
+    # （裁決 Q8，v0.4.0 實作）。從未偵測過時用預設：Claude 支援、Codex / Antigravity 不支援。
 
     Example: 啟用時載入上次的 run 支援度
       Given storage 記錄上次的 run 支援度為：

@@ -96,7 +96,7 @@ Table ccswap_accounts {
 
 Table storage_bindings {
   provider provider [not null, note: 'codex 或 agy（claude 不存這裡）']
-  path varchar [not null, note: '已去掉結尾分隔符；根目錄保留；比對用 normPath。現行刪除用字串完全相同；【待實作 Q13】刪除改用正規化比對，沒有綁定也算成功']
+  path varchar [not null, note: '已去掉結尾分隔符；根目錄保留；比對用 normPath；刪除也用正規化比對（以儲存時的寫法刪除），沒有綁定也算成功（裁決 Q13，v0.4.0 實作）']
   email varchar [not null, ref: > ccswap_accounts.email]
 
   indexes {
@@ -128,14 +128,15 @@ Table storage_launches {
   detail varchar [not null, note: '來源說明＋未套用原因']
   Note: '''
   orca.storage key "launches"：陣列，最多 50 筆，超過丟最舊。
-  【待實作】detail 附加：Q5「（警告：ccswap 沒有此帳號）/（警告：此帳號需要重新登入）」、Q6「（上層查詢逾時）」。
+  detail 附加（v0.4.0 實作）：Q5「（警告：ccswap 沒有此帳號）/（警告：此帳號需要重新登入）」，位於未套用原因之前。
+  【待實作】detail 附加 Q6「（上層查詢逾時）」。
   '''
 }
 
 Table storage_run_support {
   provider provider [pk]
   supported boolean [not null, note: '上次背景偵測的結果']
-  Note: '【待實作 Q8】orca.storage 新 key（建議名 "runSupport"）：{ claude, codex, agy: boolean }。每次偵測完寫入，啟用時先載入。'
+  Note: 'orca.storage key "runSupport"：{ claude, codex, agy: boolean }（裁決 Q8，v0.4.0 實作）。偵測完與上次不同（或尚未存過）時寫入；沒有 ccswap 時不寫。啟用時先載入；形狀不對（不是物件、缺欄位、不是 boolean）當作從未偵測。'
 }
 
 Table storage_auto_install {
@@ -161,7 +162,7 @@ Table memory_setup_job {
 
 Table memory_run_support {
   provider provider [pk]
-  supported boolean [not null, note: 'claude：有 ccswap 即 true；codex / agy：<sub> --help 含 run。從未偵測過時預設 claude=true、其他 false；【待實作 Q8】啟用時先載入 storage_run_support']
+  supported boolean [not null, note: 'claude：有 ccswap 即 true；codex / agy：<sub> --help 含 run。從未偵測過時預設 claude=true、其他 false；啟用時先載入 storage_run_support（裁決 Q8，v0.4.0 實作）']
 }
 
 Table memory_remote_workspaces {
