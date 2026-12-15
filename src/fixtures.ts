@@ -141,3 +141,23 @@ export const onRemote: RouterState = {
   },
   providers: sample.providers.map((p) => ({ ...p, current: null }))
 }
+
+/** The focused workspace is bound to a Claude account that needs signing in again (Q5). */
+export const staleAccount: RouterState = {
+  ...sample,
+  providers: sample.providers.map((p) =>
+    p.id === 'claude'
+      ? {
+          ...p,
+          bindings: [...p.bindings, { path: sample.workspace!.path, email: 'work@example.com' }],
+          current: {
+            source: 'direct',
+            email: 'work@example.com',
+            matchedPath: sample.workspace!.path,
+            detail: `直接綁定此目錄（${sample.workspace!.path}）`,
+            warning: '此帳號需要重新登入'
+          }
+        }
+      : p
+  )
+}

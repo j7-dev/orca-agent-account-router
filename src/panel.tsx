@@ -277,7 +277,7 @@ function Overview(props: { s: RouterState }) {
             .map((p) => ({
               label: p.label,
               value: p.current!.source === 'deepseek' ? 'DeepSeek' : (p.current!.email ?? '預設帳號'),
-              tone: SOURCE_TONE[p.current!.source]
+              tone: p.current!.warning ? 'warning' : SOURCE_TONE[p.current!.source]
             })),
           { label: '路徑', value: w.path, code: true },
           ...(w.gitRoot && w.gitRoot !== w.path ? [{ label: '原 repo', value: w.gitRoot, code: true }] : [])
@@ -301,6 +301,11 @@ function Current(props: { s: RouterState; p: ProviderState }) {
           { label: '來源', value: c.detail }
         ]}
       />
+      {c.warning ? (
+        <Callout tone="warning" title="帳號可能無法使用">
+          <Text size="xs">{c.warning}。啟動時仍會用這個帳號；請到「帳號」分頁重新登入，或改綁其他帳號。</Text>
+        </Callout>
+      ) : null}
       {c.source === 'deepseek' ? <Text muted size="xs">DeepSeek 規則優先於帳號綁定（~/.config/claude-router/deepseek-*）。</Text> : null}
       <Text size="xs" weight="medium">綁定此目錄</Text>
       <Picker p={p} label={`此目錄的 ${p.label} 帳號`} path={w.path} email={c.source === 'direct' ? c.email : null} />

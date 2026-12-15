@@ -229,9 +229,8 @@ Feature: 查看帳號路由狀態
         | 路由器腳本與正本 ~/.local/share/claude-router/claude 不同 | outdated |
         | 路由器腳本與正本相同且認得 CLAUDE_ROUTER_ACCOUNT      | ok       |
 
-  @pending
   Rule: 後置（回應）- 目前 workspace 用的帳號已不在 ccswap 或需要重新登入時，目前帳號附上警告，面板在該 agent 的卡片顯示警告
-    # 裁決 Q5（新行為，待實作）。警告文字與啟動紀錄一致：「ccswap 沒有此帳號」/「此帳號需要重新登入」；CurrentRow 新增 warning 欄位（可為 null）。
+    # （裁決 Q5，v0.4.0 實作）警告文字與啟動紀錄一致：「ccswap 沒有此帳號」/「此帳號需要重新登入」；CurrentRow 新增 warning 欄位（可為 null）。
 
     Scenario Outline: 失效帳號的警告
       Given Orca 已知以下 workspace：
