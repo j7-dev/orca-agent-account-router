@@ -241,6 +241,19 @@ test(`${GROUP} 啟動紀錄最新在前、最多 50 筆，寫入後通知面板 
   await finish(r)
 })
 
+test(`${GROUP} 啟動紀錄的寫入依序進行 — 同一個 tick 啟動 3 個 agent，3 筆都留下`, async () => {
+  const r = await mount()
+  const posted = () => r.worker.posts.filter((p) => p.event === 'state.changed').length
+  const before = posted()
+  await Promise.all([launch(r, 'claude', 'w1', 'claude'), launch(r, 'claude', 'w2', 'claude'), launch(r, 'claude', 'bot', 'claude')])
+  // Every write posts state.changed once it is stored: three posts mean all three writes are done.
+  await waitFor(() => posted() >= before + 3)
+  const list = await launches(r)
+  assert.equal(list.length, 3)
+  assert.deepEqual(list.map((x) => x.workspaceId).sort(), ['bot', 'w1', 'w2'])
+  await finish(r)
+})
+
 test(`${GROUP} 綁定只影響之後啟動的 agent — 改綁定後新啟動用新帳號`, async () => {
   const r = await mount()
   r.machine.script({

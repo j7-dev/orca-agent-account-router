@@ -328,11 +328,20 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  async function appendLaunch(row: LaunchRow): Promise<void> {
-    const prev = await orca.storage.get(LAUNCHES_KEY)
-    const list = Array.isArray(prev) ? (prev as unknown as LaunchRow[]) : []
-    await orca.storage.set(LAUNCHES_KEY, [row, ...list].slice(0, MAX_LAUNCHES) as unknown as JsonValue)
-    changed()
+  /** Launch-record writes, one after another: agents launched together would otherwise each
+   *  read the same list and the last write would drop the others' rows. */
+  let launchWrites: Promise<void> = Promise.resolve()
+
+  /** Queues the read → prepend → write of one launch record; a failed write does not stop the queue. */
+  function appendLaunch(row: LaunchRow): Promise<void> {
+    const write = launchWrites.then(async () => {
+      const prev = await orca.storage.get(LAUNCHES_KEY)
+      const list = Array.isArray(prev) ? (prev as unknown as LaunchRow[]) : []
+      await orca.storage.set(LAUNCHES_KEY, [row, ...list].slice(0, MAX_LAUNCHES) as unknown as JsonValue)
+      changed()
+    })
+    launchWrites = write.catch((err: unknown) => orca.log(`launch record not saved: ${err instanceof Error ? err.message : String(err)}`))
+    return write
   }
 
   function providerNote(p: Provider): string | null {

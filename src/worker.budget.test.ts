@@ -36,11 +36,10 @@ async function mount(commands: Script[]): Promise<Router> {
 const launch = (r: Router, workspaceId: string) => fireHook(r.worker, { agent: 'claude', workspaceId, workspaceKind: 'worktree', command: 'claude', env: {} })
 const command = (d: Awaited<ReturnType<typeof launch>>['decision']) => (d.kind === 'continue' ? d.event.command : `(${d.kind})`)
 const rowOf = async (r: Router, id: string, count: number): Promise<LaunchRow> => (await launches(r, count)).find((x) => x.workspaceId === id)!
-const later = <T>(ms: number, fn: () => Promise<T>) => new Promise<void>((resolve) => setTimeout(resolve, ms)).then(fn)
 
 test(`${GROUP} ${RULE} — 上層查詢逾時時紀錄註明；自己有直接綁定時不註明（ASM-3）`, async () => {
   const r = await mount([show(BOT, 3000)])
-  const [w2, w5] = await Promise.all([launch(r, 'w2'), later(50, () => launch(r, 'w5'))])
+  const [w2, w5] = await Promise.all([launch(r, 'w2'), launch(r, 'w5')])
   assert.ok(w2.ms < 2000, `hook took ${w2.ms} ms`)
   assert.ok(w5.ms < 2000, `hook took ${w5.ms} ms`)
   assert.equal(command(w2.decision), 'claude')
@@ -58,7 +57,7 @@ test(`${GROUP} ${RULE} — git 查詢很慢時不讓 hook 超過 Orca 的 2 秒�
   const w9: BoxWorkspace = { id: 'w9', path: '/home/u/DEV/client/w9', name: 'w9' }
   const w10: BoxWorkspace = { id: 'w10', path: '/home/u/DEV/client/w10', name: 'w10' }
   const r = await mount([show(w9), show(w10), git(w9.path, '/home/u/DEV/site', 3000), git(w10.path, '/home/u/DEV/site', 1500)])
-  const [a, b] = await Promise.all([launch(r, 'w9'), later(50, () => launch(r, 'w10'))])
+  const [a, b] = await Promise.all([launch(r, 'w9'), launch(r, 'w10')])
   for (const h of [a, b]) {
     assert.ok(h.ms < 2000, `hook took ${h.ms} ms`)
     assert.equal(command(h.decision), `${CCSWAP} run b@x.com --`)
