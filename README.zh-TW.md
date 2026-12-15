@@ -42,7 +42,7 @@
 2. 核准它要求的權限。它以 trusted worker 身分執行，因為要啟動 ccswap。它要求兩項權限：`workspace:read`（知道 agent 在哪個 workspace 啟動）和 `storage:own`。
 3. 打開 **Agent 帳號** panel。第一次使用會顯示設定步驟卡片，全部自動進行。
 
-需求：Orca 1.4.248 以上、macOS 或 Linux、Claude Code 和／或 Codex CLI。不處理 SSH 主機上的 workspace。
+需求：Orca 1.4.248 以上（macOS、Linux 或 Windows），以及 Claude Code 和／或 Codex CLI。不處理 SSH 主機上的 workspace。
 
 ## 使用
 

@@ -42,7 +42,7 @@ Accounts are managed by [ccswap](https://github.com/errhythm/ccswap), a third-pa
 2. Approve its access. It runs as a trusted worker because it starts ccswap. It asks for `workspace:read` (to know which workspace an agent starts in) and `storage:own`.
 3. Open the **Agent 帳號** panel. The first-run card shows the setup steps; everything runs on its own.
 
-Requirements: Orca 1.4.248 or later, macOS or Linux, Claude Code and/or the Codex CLI. Workspaces on SSH hosts are not handled.
+Requirements: Orca 1.4.248 or later on macOS, Linux or Windows, and Claude Code and/or the Codex CLI. Workspaces on SSH hosts are not handled.
 
 ## Using it
 

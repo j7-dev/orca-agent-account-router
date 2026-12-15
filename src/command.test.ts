@@ -52,3 +52,12 @@ test('paths and emails that need quoting are quoted', () => {
   assert.equal(shellWord("o'neil@x.com"), `'o'\\''neil@x.com'`)
   assert.equal(wrapCommand('claude', 'claude', '/a b/ccswap', 'a@x.com'), `'/a b/ccswap' run a@x.com --`)
 })
+
+test('Windows: double quotes, backslash paths kept as they are', () => {
+  const cc = 'C:\\Users\\me\\.local\\bin\\ccswap.exe'
+  assert.equal(shellWord(cc, false), cc)
+  assert.equal(shellWord('C:\\Program Files\\ccswap.exe', false), '"C:\\Program Files\\ccswap.exe"')
+  assert.equal(wrapCommand('claude', 'claude --model opus', cc, 'a@x.com', { posix: false }), `${cc} run a@x.com -- --model opus`)
+  assert.equal(wrapCommand('claude', 'C:\\tools\\claude.exe -c', cc, 'a@x.com', { posix: false }), `${cc} run a@x.com -- -c`)
+  assert.equal(wrapCommand('codex', 'codex.cmd', cc, 'a@x.com', { posix: false }), `${cc} codex run a@x.com --`)
+})

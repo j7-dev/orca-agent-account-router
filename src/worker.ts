@@ -13,7 +13,7 @@ import type { AccountRow, BotRow, CurrentRow, LaunchRow, ProjectRow, ProviderSta
 import { wrapCommand } from './command'
 import { Bindings } from './bindings'
 import { PROVIDERS, isProvider, providerForAgent, providerLabel, type Provider } from './providers'
-import { describe, resolveAccount, type DeepseekRules, type Resolution } from './resolve'
+import { describe, isAbsolutePath, resolveAccount, type DeepseekRules, type Resolution } from './resolve'
 import { Setup } from './setup'
 import {
   ccswapAccounts,
@@ -271,6 +271,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         routerDetail: router.detail,
         ccswap: ccswap !== null,
         orcaCli: (await cli()) !== null,
+        orcaCliPath: await cli(),
         known: topology.size,
         scanning: cache.scanning
       },
@@ -285,10 +286,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   function checkPath(path: unknown): string {
-    if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) {
+    if (typeof path !== 'string' || !isAbsolutePath(path) || path.includes('\0')) {
       throw Object.assign(new Error('路徑必須是絕對路徑'), { code: 'invalid_params' })
     }
-    return path.length > 1 ? path.replace(/\/+$/, '') : path
+    const trimmed = path.replace(/[\\/]+$/, '')
+    // Keep `/` and `C:\` themselves.
+    return !trimmed || /^[A-Za-z]:$/.test(trimmed) ? path : trimmed
   }
 
   function checkProvider(provider: unknown): Provider {

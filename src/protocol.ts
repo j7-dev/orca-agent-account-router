@@ -100,6 +100,8 @@ export interface Health {
   routerDetail: string
   ccswap: boolean
   orcaCli: boolean
+  /** The Orca CLI the plugin uses, when it found one. */
+  orcaCliPath: string | null
   known: number
   scanning: boolean
 }

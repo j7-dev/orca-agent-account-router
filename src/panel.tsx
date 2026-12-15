@@ -31,6 +31,7 @@ import {
 } from 'orca'
 import './protocol'
 import type { AccountRow, Provider, ProviderState, RouterState } from './protocol'
+import { isAbsolutePath, samePath } from './resolve'
 
 const state = atom<RouterState | null>(null)
 const focused = atom<string | null>(null)
@@ -115,7 +116,7 @@ function Picker(props: { p: ProviderState; label: string; path: string; email: s
   )
 }
 
-const emailAt = (p: ProviderState, path: string) => p.bindings.find((b) => b.path === path)?.email ?? null
+const emailAt = (p: ProviderState, path: string) => p.bindings.find((b) => samePath(b.path, path))?.email ?? null
 
 const SOURCE_TONE = {
   deepseek: 'warning',
@@ -229,7 +230,9 @@ function Health(props: { s: RouterState }) {
       ) : null}
       {!h.orcaCli ? (
         <Callout tone="warning" title="找不到 Orca CLI">
-          <Text size="xs">查不到 worker 是誰派出來的，派出的 worker 不會沿用上層的帳號。到 Orca 設定裡註冊 CLI 後按重新整理。</Text>
+          <Text size="xs">
+            查不到 worker 是誰派出來的，派出的 worker 不會沿用上層的帳號（目錄與專案綁定仍有效）。在 Orca 的 Settings 裡註冊 CLI 後按重新整理；或設定環境變數 ORCA_CLI_COMMAND 指向 orca（Windows 為 orca.cmd）。
+          </Text>
         </Callout>
       ) : null}
     </Stack>
@@ -347,8 +350,8 @@ function Projects(props: { s: RouterState; p: ProviderState }) {
 
 function Others(props: { s: RouterState; p: ProviderState }) {
   const { s, p } = props
-  const shown = new Set([...s.bots.map((b) => b.path), ...s.projects.map((x) => x.path)])
-  const others = p.bindings.filter((b) => !shown.has(b.path))
+  const shown = [...s.bots.map((b) => b.path), ...s.projects.map((x) => x.path)]
+  const others = p.bindings.filter((b) => !shown.some((x) => samePath(x, b.path)))
   const path = read(newPath)
   const email = read(newEmail)
   const valid = p.accounts.some((a) => a.email === email)
@@ -365,7 +368,7 @@ function Others(props: { s: RouterState; p: ProviderState }) {
       ))}
       <Card title="新增目錄綁定" description="含子目錄；Orca worktree 會換算回原 repo 比對">
         <Stack gap="xs">
-          <Input label="目錄（絕對路徑）" placeholder="/home/you/work/client" value={path} onChange={(v) => set(newPath, v)} />
+          <Input label="目錄（絕對路徑）" placeholder="/home/you/work/client 或 C:\work\client" value={path} onChange={(v) => set(newPath, v)} />
           <Select
             label={`${p.label} 帳號`}
             value={valid ? email : undefined}
@@ -376,7 +379,7 @@ function Others(props: { s: RouterState; p: ProviderState }) {
           />
           <Row>
             <Button
-              disabled={read(busy) || !p.supported || !path.trim().startsWith('/') || !valid}
+              disabled={read(busy) || !p.supported || !isAbsolutePath(path.trim()) || !valid}
               onPress={async () => {
                 await choose(p.id, path.trim(), email)
                 if (!read(failure)) set(newPath, '')

@@ -78,3 +78,17 @@ test('mappings.json parsing skips bad rows', () => {
   assert.deepEqual(parseMappings({ mappings: { '/a': { email: 'a@x' }, '/b': {}, '/c': null } }), [{ path: '/a', email: 'a@x' }])
   assert.deepEqual(parseMappings(null), [])
 })
+
+test('Windows paths: either separator, any case, trailing separators', async () => {
+  const { normPath, samePath, isAbsolutePath, within } = await import('./resolve')
+  assert.equal(normPath('C:\\Users\\Me\\Work\\'), 'c:/users/me/work')
+  assert.equal(normPath('C:\\'), 'c:/')
+  assert.ok(samePath('C:\\Users\\me\\work', 'c:/users/ME/work/'))
+  assert.ok(within('C:\\Users\\me\\work\\site', 'c:\\users\\me\\work'))
+  assert.ok(within('D:\\x', 'D:\\'))
+  assert.ok(!within('C:\\Users\\me\\workshop', 'C:\\Users\\me\\work'))
+  assert.ok(isAbsolutePath('C:\\x') && isAbsolutePath('/x') && isAbsolutePath('\\\\server\\share'))
+  assert.ok(!isAbsolutePath('x\\y') && !isAbsolutePath('relative/path'))
+  // POSIX paths keep their case.
+  assert.ok(!samePath('/Home/me', '/home/me'))
+})

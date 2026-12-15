@@ -1,6 +1,6 @@
 // Only the parts of Node the worker uses, so the plugin type-checks without @types/node or a
 // node_modules folder. The worker runs in Orca's Node process, which has all of these.
-declare const process: { env: Record<string, string | undefined>; platform: string }
+declare const process: { env: Record<string, string | undefined>; platform: string; execPath: string }
 
 declare module 'node:child_process' {
   interface Readable {
@@ -17,7 +17,7 @@ declare module 'node:child_process' {
   export function spawn(
     command: string,
     args: string[],
-    options: { cwd?: string; env?: Record<string, string | undefined>; stdio?: string[] }
+    options: { cwd?: string; env?: Record<string, string | undefined>; stdio?: string[]; windowsVerbatimArguments?: boolean }
   ): ChildProcess
 }
 
@@ -40,4 +40,5 @@ declare module 'node:os' {
 declare module 'node:path' {
   export const delimiter: string
   export function join(...parts: string[]): string
+  export function dirname(path: string): string
 }

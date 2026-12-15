@@ -5,8 +5,8 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
-import { parseMappings, parseRuleLines, type DeepseekRules, type Mapping } from './resolve'
+import { delimiter, dirname, join } from 'node:path'
+import { normPath, parseMappings, parseRuleLines, type DeepseekRules, type Mapping } from './resolve'
 import type { Provider } from './providers'
 
 export const HOME = homedir()
@@ -70,6 +70,21 @@ export interface RunOptions {
   env?: Record<string, string>
 }
 
+/** A Windows command-line word for cmd.exe. */
+function winArg(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./\\-]+$/.test(word) ? word : `"${word.replace(/"/g, '""')}"`
+}
+
+/** `spawn`, except that a Windows `.cmd` / `.bat` (npm shims, `orca.cmd`) runs through cmd.exe:
+ *  Node refuses to start those directly. */
+export function spawnCommand(cmd: string, args: string[], options: Parameters<typeof spawn>[2]): ReturnType<typeof spawn> {
+  if (IS_WIN && /\.(cmd|bat)$/i.test(cmd)) {
+    const line = [cmd, ...args].map(winArg).join(' ')
+    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true })
+  }
+  return spawn(cmd, args, options)
+}
+
 /** Runs a command to the end, or kills it after `timeoutMs`; never rejects. */
 export function run(cmd: string, args: string[], timeoutMs: number, options: RunOptions = {}): Promise<RunResult> {
   return new Promise((resolve) => {
@@ -84,7 +99,7 @@ export function run(cmd: string, args: string[], timeoutMs: number, options: Run
     }
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(cmd, args, { cwd: options.cwd, env: childEnv(options.env), stdio: ['ignore', 'pipe', 'pipe'] })
+      child = spawnCommand(cmd, args, { cwd: options.cwd, env: childEnv(options.env), stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (err) {
       resolve({ code: null, stdout: '', stderr: String(err) })
       return
@@ -289,9 +304,10 @@ export async function readBots(): Promise<Bot[]> {
 
 /** The bot a path lives in, the way the router finds it: ~/.orca/bots/<slug>/... */
 export function botSlugOf(path: string): string | null {
-  const prefix = BOTS_DIR + '/'
-  if (!path.startsWith(prefix)) return null
-  return path.slice(prefix.length).split('/')[0] || null
+  const p = normPath(path)
+  const prefix = normPath(BOTS_DIR) + '/'
+  if (!p.startsWith(prefix)) return null
+  return path.replace(/\\/g, '/').slice(prefix.length).split('/')[0] || null
 }
 
 export async function readDeepseek(): Promise<DeepseekRules> {
@@ -338,21 +354,45 @@ export async function routerHealth(): Promise<RouterHealth> {
 
 // ---------------------------------------------------------------- the Orca CLI
 
-/** The `orca` CLI. The PATH's `orca` on Linux can be the GNOME screen reader, so look for
- *  Orca IDE's own shim or launcher only. */
-export async function findOrcaCli(): Promise<string | null> {
-  const fromEnv = process.env.ORCA_CLI_COMMAND
-  if (fromEnv && existsSync(fromEnv)) return fromEnv
-  const shim = join(HOME, '.config', 'orca', 'linux-orca-cli-shim', 'orca')
-  if (existsSync(shim)) return shim
-  try {
-    for (const d of await readdir('/tmp')) {
-      if (!d.startsWith('.mount_Orca')) continue
-      const bin = join('/tmp', d, 'resources', 'bin', 'orca-ide')
-      if (existsSync(bin)) return bin
+/** Where Orca keeps its CLI, newest first: next to the running Orca (this worker is started by
+ *  Orca's own executable), where Orca registers it, then PATH. The PATH's plain `orca` on Linux
+ *  can be the GNOME screen reader, so only Orca's `orca-ide` counts there. */
+export function orcaCliCandidates(platform: string = process.platform, execPath: string = process.execPath, env: Record<string, string | undefined> = process.env): string[] {
+  const home = env.HOME || env.USERPROFILE || HOME
+  const appDir = dirname(execPath)
+  const out: string[] = []
+  if (env.ORCA_CLI_COMMAND) out.push(env.ORCA_CLI_COMMAND)
+  if (env.ORCA_CLI_BIN_DIR) out.push(join(env.ORCA_CLI_BIN_DIR, platform === 'win32' ? 'orca.cmd' : platform === 'linux' ? 'orca-ide' : 'orca'))
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+    for (const root of [appDir, join(local, 'Programs', 'Orca'), join(local, 'Programs', 'orca')]) {
+      out.push(join(root, 'resources', 'bin', 'orca.cmd'), join(root, 'resources', 'bin', 'orca.exe'), join(root, 'bin', 'orca.cmd'))
     }
-  } catch {
-    // no /tmp to look in
+  } else if (platform === 'darwin') {
+    out.push(join(appDir, '..', 'Resources', 'bin', 'orca'), '/Applications/Orca.app/Contents/Resources/bin/orca')
+    out.push(join(home, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin', 'orca'), '/usr/local/bin/orca', join(home, '.local', 'bin', 'orca'))
+  } else {
+    out.push(join(appDir, 'resources', 'bin', 'orca-ide'))
+    out.push(join(home, '.config', 'orca', 'linux-orca-cli-shim', 'orca'), join(home, '.local', 'bin', 'orca-ide'))
+  }
+  return [...new Set(out)]
+}
+
+export async function findOrcaCli(): Promise<string | null> {
+  for (const c of orcaCliCandidates()) if (existsSync(c)) return c
+  const onPath = findCli(IS_WIN ? 'orca' : process.platform === 'linux' ? 'orca-ide' : 'orca')
+  if (onPath) return onPath
+  if (process.platform === 'linux') {
+    // An AppImage mounted by another Orca run.
+    try {
+      for (const d of await readdir('/tmp')) {
+        if (!d.startsWith('.mount_Orca')) continue
+        const bin = join('/tmp', d, 'resources', 'bin', 'orca-ide')
+        if (existsSync(bin)) return bin
+      }
+    } catch {
+      // no /tmp to look in
+    }
   }
   return null
 }

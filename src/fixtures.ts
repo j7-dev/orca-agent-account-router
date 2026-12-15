@@ -67,7 +67,7 @@ export const sample: RouterState = {
     { at: 1765800000000, provider: 'claude', workspaceId: 'w1', name: 'Site UI audit', email: 'team@example.com', source: 'inherited', detail: '沿用上層 workspace「UI 主管」' },
     { at: 1765790000000, provider: 'codex', workspaceId: 'w2', name: 'site', email: 'client@example.com', source: 'project', detail: '專案綁定（原 repo /home/me/DEV/site）' }
   ],
-  health: { router: 'none', routerDetail: '沒有路由器腳本', ccswap: true, orcaCli: true, known: 42, scanning: false },
+  health: { router: 'none', routerDetail: '沒有路由器腳本', ccswap: true, orcaCli: true, orcaCliPath: '/opt/Orca/resources/bin/orca-ide', known: 42, scanning: false },
   setup: {
     ccswap: '/home/me/.local/bin/ccswap',
     claude: { found: true, loggedIn: true, email: 'me@example.com' },

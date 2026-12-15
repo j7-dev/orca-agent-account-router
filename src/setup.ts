@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { childEnv, claudeLogin, findCcswap, findClaude, findCli, run, setCcswapPath, type RunResult } from './system'
+import { childEnv, spawnCommand, claudeLogin, findCcswap, findClaude, findCli, run, setCcswapPath, type RunResult } from './system'
 import type { JobView } from './protocol'
 import { providerLabel, type Provider } from './providers'
 
@@ -89,7 +89,7 @@ export class Setup {
 
   private async step(job: LiveJob, label: string, cmd: string, args: string[], timeoutMs: number, env?: Record<string, string>): Promise<RunResult> {
     job.view.message = label
-    this.log(job, `$ ${[cmd.split('/').pop(), ...args].join(' ')}`)
+    this.log(job, `$ ${[cmd.split(/[\\/]/).pop(), ...args].join(' ')}`)
     const r = await run(cmd, args, timeoutMs, { env })
     this.log(job, r.stdout.slice(-2000))
     this.log(job, r.stderr.slice(-2000))
@@ -252,10 +252,10 @@ export class Setup {
 
   private signIn(job: LiveJob, cmd: string, args: string[], env: Record<string, string>, after: () => Promise<string>): void {
     job.view.message = '瀏覽器應該已開啟登入頁；登入後這裡會自動完成'
-    this.log(job, `$ ${[cmd.split('/').pop(), ...args].join(' ')}`)
+    this.log(job, `$ ${[cmd.split(/[\\/]/).pop(), ...args].join(' ')}`)
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(cmd, args, { env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] })
+      child = spawnCommand(cmd, args, { env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (err) {
       void this.finish(job, 'failed', String(err))
       return

@@ -5,8 +5,10 @@
 // Pure, for the launch hook and the tests.
 import type { Provider } from './providers'
 
-/** Single-quotes a word for the shell when it needs it. */
-export function shellWord(word: string): string {
+/** Quotes a word for the shell when it needs it: POSIX single quotes, or Windows double quotes
+ *  (cmd.exe and PowerShell both read those). */
+export function shellWord(word: string, posix = true): string {
+  if (!posix) return /^[A-Za-z0-9_@%+=:,./\\-]+$/.test(word) ? word : `"${word.replace(/"/g, '""')}"`
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`
 }
 
@@ -37,7 +39,7 @@ export interface WrapOptions {
  * assignments, other wrappers, pipelines, a CLI it does not know).
  */
 export function wrapCommand(provider: Provider, command: string, ccswap: string, email: string, options: WrapOptions = { posix: true }): string | null {
-  const acct = shellWord(email)
+  const acct = shellWord(email, options.posix)
   const { sub, names } = FORMS[provider]
   const subWord = sub ? ` ${sub}` : ''
   // `ccswap codex run` refuses an inherited CODEX_HOME (Orca's own Codex accounts set one).
@@ -52,7 +54,7 @@ export function wrapCommand(provider: Provider, command: string, ccswap: string,
   const cli = firstWord(names).exec(command)
   if (cli) {
     const rest = command.slice(cli[0].length)
-    return `${cli[1]}${envPrefix}${shellWord(ccswap)}${subWord} run ${acct} --${rest}`
+    return `${cli[1]}${envPrefix}${shellWord(ccswap, options.posix)}${subWord} run ${acct} --${rest}`
   }
   return null
 }

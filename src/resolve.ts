@@ -39,13 +39,29 @@ export interface Resolution {
   deepseek: string | null
 }
 
-const trimSlash = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
+const isWindowsPath = (p: string) => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\')
+
+/** A path with `/` separators and no trailing separator; Windows paths (case-insensitive)
+ *  lower-cased. For comparing only: what is stored and shown keeps its own spelling. */
+export function normPath(p: string): string {
+  let q = p.replace(/\\/g, '/')
+  if (q.length > 1) q = q.replace(/\/+$/, '')
+  if (/^[A-Za-z]:$/.test(q)) q += '/'
+  return isWindowsPath(p) ? q.toLowerCase() : q
+}
+
+export const samePath = (a: string, b: string) => normPath(a) === normPath(b)
+
+/** `/home/me/x`, `C:\\Users\\me\\x` or `\\\\server\\share`. */
+export const isAbsolutePath = (p: string) => p.startsWith('/') || isWindowsPath(p)
+
+const trimSlash = normPath
 
 /** True when `path` is `dir` or inside it. */
 export function within(path: string, dir: string): boolean {
   const p = trimSlash(path)
   const d = trimSlash(dir)
-  return p === d || p.startsWith(d === '/' ? '/' : d + '/')
+  return p === d || p.startsWith(d.endsWith('/') ? d : d + '/')
 }
 
 /** The longest mapping that holds any of the candidate paths, as the router's jq does. */

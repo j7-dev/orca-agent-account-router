@@ -36,3 +36,17 @@ test('bot slug from a path under ~/.orca/bots', () => {
   assert.equal(botSlugOf(`${BOTS_DIR}/pm/projects/x`), 'pm')
   assert.equal(botSlugOf('/elsewhere/pm'), null)
 })
+
+test('the Orca CLI is looked for next to the running Orca, then where Orca registers it', async () => {
+  const { orcaCliCandidates } = await import('./system')
+  const { join } = await import('node:path')
+  const win = orcaCliCandidates('win32', '/apps/Orca/Orca.exe', { USERPROFILE: '/u', LOCALAPPDATA: '/u/AppData/Local' })
+  assert.equal(win[0], join('/apps/Orca', 'resources', 'bin', 'orca.cmd'))
+  assert.ok(win.includes(join('/u/AppData/Local', 'Programs', 'Orca', 'resources', 'bin', 'orca.cmd')))
+  const mac = orcaCliCandidates('darwin', '/Applications/Orca.app/Contents/MacOS/Orca', { HOME: '/u' })
+  assert.equal(mac[0], join('/Applications/Orca.app/Contents/MacOS', '..', 'Resources', 'bin', 'orca'))
+  const linux = orcaCliCandidates('linux', '/tmp/.mount_OrcaX/orca-ide', { HOME: '/u', ORCA_CLI_COMMAND: '/x/orca-ide' })
+  assert.deepEqual(linux.slice(0, 2), ['/x/orca-ide', join('/tmp/.mount_OrcaX', 'resources', 'bin', 'orca-ide')])
+  // Never the GNOME screen reader's plain `orca` on Linux.
+  assert.ok(!linux.some((p) => p.endsWith('/orca') && !p.includes('linux-orca-cli-shim')))
+})
