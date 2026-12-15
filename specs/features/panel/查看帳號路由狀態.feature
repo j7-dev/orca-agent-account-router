@@ -71,9 +71,8 @@ Feature: 查看帳號路由狀態
       Then 回傳的 workspace 應為空
       And 回傳的 workspace 說明應包含 "還查不到這個 workspace 的路徑"
 
-  @pending
   Rule: 後置（回應）- 沒有 Orca CLI、topology 也沒有記錄時，以 workspace.list 的 path 顯示聚焦的本機 workspace 與它自己的綁定（沒有上層資訊）
-    # 裁決 Q2（新行為，待實作）。
+    # 裁決 Q2，v0.4.0 實作。
 
     Example: 沒有 Orca CLI 時仍顯示目前 workspace 的綁定
       Given 本機沒有 Orca CLI
@@ -213,7 +212,7 @@ Feature: 查看帳號路由狀態
 
   Rule: 後置（回應）- 健康檢查：回報路由器腳本狀態、ccswap 與 Orca CLI 是否存在、已知 workspace 數、是否掃描中；找不到 Orca CLI 時面板警告
     # 裁決 Q2：警告文字「派出的 worker 不會沿用上層的帳號（目錄與專案綁定仍有效）」維持；
-    # 實作 workspace.list 後備（上方 @pending Rule 與 launch）後文字即與行為一致。
+    # workspace.list 後備（上方 Rule 與 launch，v0.4.0 實作）落地後文字與行為一致。
 
     Scenario Outline: 路由器腳本狀態
       Given 路由器腳本狀態為 "<script>"

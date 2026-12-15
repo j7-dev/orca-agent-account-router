@@ -49,7 +49,7 @@ Feature: 重新登入帳號
         | done   | 帳號 2 已重新登入 |
 
   Rule: 後置（狀態）- Codex：重新走一次「新增 Codex 帳號」的登入；ccswap 對已存在的帳號會原地更新
-    # 本 Rule 是現行行為；登入後的帳號比對見下一條 @pending Rule（裁決 Q15）。
+    # 本 Rule 是現行行為；登入後的帳號比對見下一條 Rule（裁決 Q15，v0.4.0 實作）。
 
     Example: 重新登入 Codex 帳號
       When 使用者重新登入帳號：
@@ -60,9 +60,9 @@ Feature: 重新登入帳號
         | kind | title          |
         | add  | 新增 Codex 帳號 |
 
-  @pending
   Rule: 後置（狀態）- Codex 重新登入後比對登入的帳號：與要重新登入的帳號（email）不同時不加入 ccswap，工作標示失敗並提示
-    # 裁決 Q15（新行為，待實作）。取得登入 email 的方式由實作決定（例如讀暫時 CODEX_HOME 內的憑證）；取不到 email 時視為不同。
+    # 裁決 Q15，v0.4.0 實作。登入 email 取自暫時 CODEX_HOME 的 auth.json（tokens.id_token 的 email）；比對不分大小寫、去頭尾空白；
+    # 取不到 email 時視為不同，訊息為「登入的是（無法確認的帳號），不是 <email>；未加入 ccswap」。工作的 kind / title 仍同上一條 Rule。
 
     Scenario Outline: 登入帳號比對
       Given 使用者要重新登入 Codex 帳號 2 "client@example.com"

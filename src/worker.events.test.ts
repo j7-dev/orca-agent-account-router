@@ -5,6 +5,7 @@ import {
   finish,
   fireHook,
   linuxBox,
+  mappingsJson,
   mountRouter,
   routerReady,
   waitFor,
@@ -325,5 +326,65 @@ test(`${START} run 支援度每次偵測完就存進 storage — 沒有 ccswap �
   const last = { claude: true, codex: true, agy: false }
   const r = await mount({ ccswap: false }, { storage: { runSupport: last } })
   assert.deepEqual(r.host.data().storage.runSupport, last)
+  await finish(r)
+})
+
+// ---------------------------------------------------------------- Q19: the 30 s re-read updates the status bar when it changed
+
+const NOAUTO_ENV = { HOME: '/home/u', PATH: '/usr/local/bin:/usr/bin:/bin', AGENT_ACCOUNT_ROUTER_NO_AUTOSETUP: '1' }
+const RULE_Q19 = '每 30 秒重讀本機設定後，聚焦 workspace 的狀態列內容若有改變就更新'
+const pause = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
+/** A `ccswap map work@example.com /home/u/DEV/client` made outside Orca. */
+const mapOutside = (r: Router) => (r.machine.files[MAPPINGS] = mappingsJson({ '/home/u/DEV/client': 'work@example.com' }))
+
+for (const [change, called] of [
+  ['使用者在 Orca 外執行了 "ccswap map work@example.com /home/u/DEV/client"', true],
+  ['綁定沒有任何改變', false]
+] as const) {
+  test(`${FOCUS} ${RULE_Q19} — ${change}：statusBar.update ${called ? '有' : '沒有'}被呼叫`, async () => {
+    const r = await mount({ env: NOAUTO_ENV }, { ...FOCUS_HOST, storage: {} })
+    assert.equal((await focus(r, 'w1')).text, '帳號：預設')
+    const before = statusCalls(r).length
+    if (called) mapOutside(r)
+    r.machine.timers.fire(30_000)
+    if (called) {
+      await waitFor(() => statusCalls(r).length === before + 1)
+      assert.equal(statusCalls(r).at(-1)!.text, 'Claude Code: work')
+    }
+    await pause()
+    assert.equal(statusCalls(r).length, before + (called ? 1 : 0))
+    await finish(r)
+  })
+}
+
+test(`${FOCUS} ${RULE_Q19} — statusBar.update 失敗後，下一次定時重讀仍會再試（失敗不算已更新）`, async () => {
+  let failNext = false
+  const r = await mount(
+    { env: NOAUTO_ENV },
+    {
+      ...FOCUS_HOST,
+      storage: {},
+      results: {
+        'statusBar.update': () => {
+          if (!failNext) return { ok: true }
+          failNext = false
+          throw hostError('action_failed', 'status bar is busy')
+        }
+      }
+    }
+  )
+  await focus(r, 'w1')
+  const before = statusCalls(r).length
+  mapOutside(r)
+  failNext = true
+  r.machine.timers.fire(30_000)
+  await waitFor(() => statusCalls(r).length === before + 1)
+  r.machine.timers.fire(30_000)
+  await waitFor(() => statusCalls(r).length === before + 2)
+  assert.equal(statusCalls(r).at(-1)!.text, 'Claude Code: work')
+  // Now it is shown: the next re-read leaves it alone.
+  r.machine.timers.fire(30_000)
+  await pause()
+  assert.equal(statusCalls(r).length, before + 2)
   await finish(r)
 })

@@ -46,7 +46,7 @@ Feature: 遠端 workspace 判定
         | repo::/srv/x | ssh     |
 
   Rule: 後置（回應）- 以 id 找遠端 workspace 時，id 相同、或 id 以 `::<遠端路徑>` 結尾、或遠端 id 以 `::<id>` 結尾都算命中
-    # 裁決 Q10：本 Rule 的 Examples 是現行行為的回歸保護；路徑相同時的消歧規則見下一條 @pending Rule。
+    # 裁決 Q10：本 Rule 的 Examples 是現行行為的回歸保護；路徑相同時的消歧規則見下一條 Rule（v0.4.0 實作）。
 
     Scenario Outline: 依 id 或路徑後綴找到遠端 workspace
       Given Orca 列出以下 workspace：
@@ -64,9 +64,8 @@ Feature: 遠端 workspace 判定
         | /srv/x                                | repo::/srv/x |
         | a                                     |              |
 
-  @pending
   Rule: 後置（回應）- 只靠路徑後綴命中時要再消歧：雙方都有 repo id（`<repoId>::<path>`）就必須相同；遠端那筆沒有 repo id 時，本機也有同路徑的 workspace 就判為本機
-    # 裁決 Q10（新行為，待實作）。「本機也有同路徑」以同一份 workspace.list 中 hostId 為 local / 空的列判斷。
+    # 裁決 Q10，v0.4.0 實作。「本機也有同路徑」以同一份 workspace.list 中 hostId 為 local / 空的列判斷。
 
     Scenario Outline: 路徑相同但其實是本機的 workspace
       Given Orca 列出以下 workspace：

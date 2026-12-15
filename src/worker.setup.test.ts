@@ -420,3 +420,83 @@ for (const [result, status, message] of [
     await finish(r)
   })
 }
+
+// ---------------------------------------------------------------- Q15: a Codex re-login must be the same account
+
+const b64url = (text: string) => btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const authJson = (email: string) => JSON.stringify({ tokens: { id_token: `${b64url('{"alg":"RS256"}')}.${b64url(JSON.stringify({ email }))}.c2ln` } })
+const RULE_Q15 = 'Codex 重新登入後比對登入的帳號：與要重新登入的帳號不同時不加入 ccswap，工作標示失敗並提示'
+
+for (const [signedIn, added, status, message] of [
+  ['client@example.com', true, 'done', '已加入 Codex 帳號'],
+  [' Client@Example.COM ', true, 'done', '已加入 Codex 帳號'],
+  ['other@example.com', false, 'failed', '登入的是 other@example.com，不是 client@example.com；未加入 ccswap'],
+  [null, false, 'failed', '登入的是（無法確認的帳號），不是 client@example.com；未加入 ccswap']
+] as const) {
+  test(`${RELOGIN} ${RULE_Q15} — 登入的帳號為 ${signedIn ?? '（讀不到 auth.json）'}`, async () => {
+    const r = await mount({ codex: { loggedIn: true } })
+    loginScripts(r)
+    await r.worker.request('account.relogin', { workspaceId: null, provider: 'codex', number: 2, email: 'client@example.com' })
+    const login = child(r, /^codex login/)
+    const home = login.call.env!.CODEX_HOME!
+    if (signedIn) r.machine.files[`${home}/auth.json`] = authJson(signedIn)
+    login.exit(0)
+    await waitFor(async () => (await job(r))?.status !== 'running')
+    const v = await job(r)
+    assert.deepEqual({ status: v?.status, message: v?.message }, { status, message })
+    assert.equal(r.machine.calls.some((c) => c.line === 'ccswap codex add'), added)
+    await waitFor(() => r.machine.removed.includes(home))
+    await finish(r)
+  })
+}
+
+test(`${ADD} email 參數不使用 — 新增 Codex 帳號不比對登入的帳號（Q15 只用於重新登入）`, async () => {
+  const r = await mount({ codex: { loggedIn: true } })
+  loginScripts(r)
+  await r.worker.request('account.add', { workspaceId: null, provider: 'codex', email: 'x@y.z' })
+  const login = child(r, /^codex login/)
+  r.machine.files[`${login.call.env!.CODEX_HOME!}/auth.json`] = authJson('someone@else.com')
+  login.exit(0)
+  await waitFor(async () => (await job(r))?.status === 'done')
+  assert.ok(r.machine.calls.some((c) => c.line === 'ccswap codex add'))
+  await finish(r)
+})
+
+// ---------------------------------------------------------------- Q16: deactivating cancels the setup job
+
+const ON = '[orca-events/啟用plugin]'
+const RULE_Q16 = '停用時取消進行中的設定工作：結束登入 / 安裝子程序並刪除暫時設定資料夾'
+
+test(`${ON} ${RULE_Q16} — 停用時清理進行中的登入`, async () => {
+  const r = await mount()
+  loginScripts(r)
+  await r.worker.request('account.add', { workspaceId: null, provider: 'claude' })
+  const login = child(r, /auth login/)
+  const profile = login.call.env!.CLAUDE_CONFIG_DIR!
+  assert.ok(r.machine.exists(profile))
+  await r.worker.deactivate()
+  assert.equal(login.killed, true, '登入程序應已結束')
+  assert.equal(r.machine.exists(profile), false, '暫時資料夾不應存在')
+  await finish(r)
+})
+
+test(`${ON} ${RULE_Q16} — 停用時結束進行中的安裝子程序，之後不再執行任何步驟`, async () => {
+  const r = await mount({ ccswap: false, bins: [`${BIN}/uv`] })
+  r.machine.script({ match: 'uv tool install ccswap', hang: true })
+  await r.worker.request('setup.install', { workspaceId: null })
+  await waitFor(() => r.machine.calls.some((c) => c.line === 'uv tool install ccswap'))
+  const install = child(r, /^uv tool install ccswap$/)
+  await r.worker.deactivate()
+  assert.equal(install.killed, true)
+  const calls = r.machine.calls.length
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(r.machine.calls.length, calls, '停用後不應再執行下一個步驟')
+  await finish(r)
+})
+
+test(`${ON} ${RULE_Q16} — 沒有進行中的工作時停用不報錯`, async () => {
+  const r = await mount()
+  await r.worker.deactivate()
+  assert.deepEqual(r.machine.children.filter((c) => c.killed), [])
+  await finish(r)
+})

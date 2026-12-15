@@ -167,7 +167,7 @@ paths:
                   properties:
                     provider: { $ref: '#/components/schemas/Provider' }
                     number: { type: integer, minimum: 1 }
-                    email: { type: string, description: '現行未使用；【待實作 Q15】Codex 重新登入後與登入的帳號比對，不同則工作 failed 且不加入 ccswap' }
+                    email: { type: string, description: 'Claude 不使用；Codex 重新登入後與登入的帳號比對（不分大小寫、去頭尾空白），不同或無法確認則工作 failed 且不加入 ccswap（裁決 Q15，v0.4.0 實作）' }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400':
@@ -249,7 +249,8 @@ paths:
         回應 `continue`：event 不變（照原樣啟動）或 command / env 被改寫。永遠不 deny。
         （v0.4.0 實作）Q3 沒有路由器腳本時忽略 DeepSeek；Q5 失效帳號照改寫並在紀錄加警告；Q8 啟用時沿用 storage 的 run 支援度；
         Q9 Windows 改寫 Codex 時從 env 移除 CODEX_HOME（Orca 合併 env 的實際效果待 Windows 實機驗證）。
-        【待實作】Q2 沒有 Orca CLI 時以 workspace.list 補路徑；Q6 路徑、上下層與 git 查詢共用 1.3 秒預算，逾時註明。
+        （v0.4.0 實作）Q2 topology 查不到 workspace 時以 workspace.list 的本機列補路徑（沒有上層、不寫進 topology）。
+        Q6 路徑、上下層與 git 查詢共用 1.3 秒預算（自 hook 進入時起算），逾時且來源為預設 / 沿用上層時紀錄註明「（上層查詢逾時）」。
         改寫規則見 specs/features/launch/。Claude 改寫時 env 加 CLAUDE_ROUTER_ACCOUNT / CLAUDE_ROUTER_VIA / CLAUDE_ROUTER_INNER=1；
         指令格式不認得時只加 CLAUDE_ROUTER_ACCOUNT / CLAUDE_ROUTER_VIA。
       requestBody:

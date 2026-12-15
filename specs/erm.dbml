@@ -113,7 +113,7 @@ Table storage_topology {
   parent varchar [null, note: '派出它的上層 workspace 的 selector']
   git_root varchar [null, note: 'git --git-common-dir 去掉 /.git；非 git 為 null']
   at bigint [not null, note: '查詢時間（ms）；沒有過期機制（裁決 Q18 維持）']
-  Note: 'orca.storage key "topology"。workspace.created / 掃描 / 啟動後寫入；workspace.removed 刪除該節點所有 key；啟用時先載入。'
+  Note: 'orca.storage key "topology"。workspace.created / 掃描 / 啟動後寫入；workspace.removed 刪除該節點所有 key；啟用時先載入。git 查詢還沒回來的暫定節點只在 worker 記憶體、不寫入；超過 hook 預算才查完的節點在背景查完時寫入（裁決 Q6，v0.4.0 實作）。'
 }
 
 Ref: storage_topology.parent > storage_topology.key
@@ -129,7 +129,7 @@ Table storage_launches {
   Note: '''
   orca.storage key "launches"：陣列，最多 50 筆，超過丟最舊。
   detail 附加（v0.4.0 實作）：Q5「（警告：ccswap 沒有此帳號）/（警告：此帳號需要重新登入）」，位於未套用原因之前。
-  【待實作】detail 附加 Q6「（上層查詢逾時）」。
+  detail 附加 Q6「（上層查詢逾時）」（v0.4.0 實作）：預算內沒查完且來源為 default / inherited 時，位於來源說明之後、警告之前。
   '''
 }
 
@@ -156,7 +156,7 @@ Table memory_setup_job {
   log text [not null, note: '最多 40 行，去掉跳脫碼']
   started_at bigint [not null]
   ended_at bigint [null]
-  temp_profile varchar [null, note: '暫時 CLAUDE_CONFIG_DIR / CODEX_HOME；工作結束時刪除；【待實作 Q16】plugin 停用時也取消並刪除']
+  temp_profile varchar [null, note: '暫時 CLAUDE_CONFIG_DIR / CODEX_HOME；工作結束時刪除；plugin 停用時也取消並刪除（裁決 Q16，v0.4.0 實作）']
   Note: '同一時間最多一個 running；dismiss 後清空。'
 }
 
@@ -174,8 +174,8 @@ Table memory_remote_workspaces {
   kind host_kind [not null, note: '不會是 local']
   Note: '''
   來自 host API workspace.list；hook 最多 30 秒、狀態列 5 秒、面板每次重讀。
-  【待實作 Q2】同一份清單的本機列（hostId local / 空）也要保留 path，供沒有 Orca CLI 時補 workspace 路徑；
-  【待實作 Q10】只靠路徑後綴命中時，用 repo id 與本機同路徑列消歧。
+  同一份清單的本機列（hostId local / 空）也保留 id / name / path（worker 記憶體，不存 storage），供 topology 查不到時補 workspace 路徑；補上的節點沒有 parent、不寫進 topology（裁決 Q2，v0.4.0 實作）；
+  只靠路徑後綴命中時，用 repo id 與本機同路徑列消歧（裁決 Q10，v0.4.0 實作；查詢 id 是裸路徑時同樣以本機同路徑列判為本機）。
   '''
 }
 

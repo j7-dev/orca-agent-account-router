@@ -187,6 +187,8 @@ export interface RunResult {
 export interface RunOptions {
   cwd?: string
   env?: Record<string, string>
+  /** Gets a way to end the command early (Q16: a setup job cancelled while it runs). */
+  onSpawn?: (kill: () => void) => void
 }
 
 /** A Windows command-line word for cmd.exe. */
@@ -237,6 +239,7 @@ export function run(cmd: string, args: string[], timeoutMs: number, options: Run
       finish(null)
     })
     child.on('close', (code) => finish(code))
+    options.onSpawn?.(() => void child.kill())
   })
 }
 
@@ -442,8 +445,8 @@ export async function readDeepseek(): Promise<DeepseekRules> {
 }
 
 /** The main repo of a git worktree (or the repo itself); null when the folder is not in git. */
-export async function gitRootOf(path: string): Promise<string | null> {
-  const r = await run('git', ['-C', path, 'rev-parse', '--path-format=absolute', '--git-common-dir'], 3000)
+export async function gitRootOf(path: string, timeoutMs = 3000): Promise<string | null> {
+  const r = await run('git', ['-C', path, 'rev-parse', '--path-format=absolute', '--git-common-dir'], timeoutMs)
   const dir = r.code === 0 ? r.stdout.trim() : ''
   return dir.endsWith('/.git') ? dir.slice(0, -5) : null
 }

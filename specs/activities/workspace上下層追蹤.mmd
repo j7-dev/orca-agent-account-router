@@ -3,7 +3,7 @@
 %% [ACTOR] Orca -> {specs/actors/Orca.md}
 %% 說明：上下層（parent）只能由 Orca CLI `orca worktree show` 查得；結果存進 orca.storage「topology」，
 %% worker 重啟後 hook 可立即使用。
-%% 裁決 Q19【待實作】：每 30 秒重讀本機設定後，若聚焦 workspace 的結果改變就更新狀態列。
+%% 裁決 Q19（v0.4.0 實作）：每 30 秒重讀本機設定後，若聚焦 workspace 的結果改變就更新狀態列。
 
 flowchart TD
 
@@ -29,7 +29,7 @@ flowchart TD
     %% [JOIN:1a]
     J1a(( ))
 
-    %% 裁決 Q16【待實作】：停用時同時取消進行中的設定工作並刪除暫時資料夾。
+    %% 裁決 Q16（v0.4.0 實作）：停用時同時取消進行中的設定工作並刪除暫時資料夾。
     %% [STEP:2] @Orca {features/orca-events/啟用plugin.feature}
     S2["@Orca<br/>停用 plugin：清除所有定時器、取消設定工作"]
 

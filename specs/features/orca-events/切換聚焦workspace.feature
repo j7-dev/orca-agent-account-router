@@ -5,7 +5,7 @@ Feature: 切換聚焦 workspace
   以便 狀態列顯示目前 workspace 每種 agent 用哪個帳號
 
   # 觸發：事件 `workspace.changed`（context.workspaceId）。狀態列項目 id 為 "account"。
-  # 狀態列也會在綁定 / 解除綁定後、以及啟用時更新。
+  # 狀態列也會在綁定 / 解除綁定後、啟用時，以及每 30 秒重讀後內容有變時更新。
 
   Background:
     Given 本機環境為：
@@ -75,9 +75,9 @@ Feature: 切換聚焦 workspace
         | text       | tone    |
         | 帳號：預設 | neutral |
 
-  @pending
   Rule: 後置（狀態）- 每 30 秒重讀本機設定後，聚焦 workspace 的狀態列內容若有改變就更新（沒變就不呼叫 statusBar.update）
-    # 裁決 Q19（新行為，待實作）。現行程式：只在聚焦改變、面板綁定 / 解除、啟用時更新。
+    # 裁決 Q19，v0.4.0 實作。只有 30 秒定時重讀比對「上次 Orca 接受的內容」；聚焦改變、面板綁定 / 解除、啟用時一律更新。
+    # statusBar.update 失敗不算已更新，下一次定時重讀會再試。
 
     Scenario Outline: 定時重讀後更新狀態列
       Given Orca 通知聚焦的 workspace 改為 "w1"

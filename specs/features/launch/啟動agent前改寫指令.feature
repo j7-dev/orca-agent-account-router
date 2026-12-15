@@ -65,7 +65,7 @@ Feature: 啟動 agent 前改寫指令
         | claude   | rw1         | 行銷 bot |       | unknown | 在遠端 Orca 主機：照原樣啟動，帳號由那台的 plugin 決定 |
 
   Rule: 前置（狀態）- topology 與 Orca 的 workspace.list 都查不到 workspace 路徑時照原樣啟動
-    # 裁決 Q2：現行程式只查 topology（Orca CLI）；加上 workspace.list 後備後，本 Rule 只剩「兩者都查不到」的情況。
+    # 裁決 Q2：先查 topology（Orca CLI），查不到再用 workspace.list 後備（v0.4.0 實作）；本 Rule 只剩「兩者都查不到」的情況。
 
     Example: 未知 workspace 照原樣啟動
       When Orca 準備啟動 agent：
@@ -76,9 +76,8 @@ Feature: 啟動 agent 前改寫指令
         | provider | workspaceId | email | source  | detail                     |
         | claude   | ghost       |       | unknown | 查不到 workspace：照原樣啟動 |
 
-  @pending
   Rule: 前置（狀態）- 找不到 Orca CLI、topology 也沒有記錄時，用 Orca host API workspace.list 的 path 補上 workspace 路徑：目錄 / 專案綁定仍生效，只失去「沿用上層」
-    # 裁決 Q2（新行為，待實作）。補上的 workspace 沒有 parent（只有 Orca CLI 查得到），gitRoot 仍以 git 查詢取得。
+    # 裁決 Q2，v0.4.0 實作。補上的 workspace 沒有 parent（只有 Orca CLI 查得到），gitRoot 仍以 git 查詢取得。
 
     Example: 沒有 Orca CLI 時直接綁定的目錄仍以綁定帳號啟動
       Given 本機沒有 Orca CLI
@@ -106,9 +105,9 @@ Feature: 啟動 agent 前改寫指令
         | provider | workspaceId | source  |
         | claude   | w8          | default |
 
-  @pending
   Rule: 前置（狀態）- 查 workspace 路徑與上下層（含每個 workspace 的 git 查詢）共用 1.3 秒預算；時限內沒查完的上層當作不存在，啟動紀錄註明「上層查詢逾時」
-    # 裁決 Q6（新行為，待實作）。現行程式：git 查詢有自己的 3 秒時限、不算進預算，且逾時與真的沒有綁定在紀錄裡無法分辨。
+    # 裁決 Q6，v0.4.0 實作。預算自 hook 進入時起算；CLI 已回答但 git 還沒回來的 workspace 只當暫定節點回答這次啟動，
+    # 不存進 topology，背景查完才寫入。註明只在結果來源為預設或沿用上層時附加（自己的綁定不受上層影響）。
     # 註明文字附加在來源說明後面，例如「Orca 預設帳號輪替（上層查詢逾時）」。
 
     Example: 上層查詢逾時時紀錄註明

@@ -32,6 +32,27 @@ export function findLoginUrl(text: string): string | null {
   return m ? m[0] : null
 }
 
+/** The account a Codex sign-in is for, from `auth.json` in its CODEX_HOME: the email claim of
+ *  `tokens.id_token` (a JWT; only its payload is read, the signature is not checked). Null when the
+ *  file is not that shape: Codex's own format, which may change (Q15, plan R10). */
+export function codexEmailFromAuth(text: string): string | null {
+  try {
+    const token = (JSON.parse(text) as { tokens?: { id_token?: unknown } } | null)?.tokens?.id_token
+    const part = typeof token === 'string' ? token.split('.')[1] : undefined
+    if (!part) return null
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (part.length % 4)) % 4)
+    const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)))) as Record<string, unknown> | null
+    const profile = claims?.['https://api.openai.com/profile'] as { email?: unknown } | undefined
+    const email = claims?.email ?? profile?.email
+    return typeof email === 'string' && email.trim() ? email.trim() : null
+  } catch {
+    return null
+  }
+}
+
+/** Same account (ASM-8): case and surrounding spaces do not count. */
+const sameEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
 /** Drops terminal escape codes and blank lines from a chunk of output. */
 function cleanLines(text: string): string[] {
   return text
@@ -45,6 +66,8 @@ function cleanLines(text: string): string[] {
 interface LiveJob {
   view: JobView
   child: ChildLike | null
+  /** Ends the command a step is running (install steps go through run()). */
+  kill: (() => void) | null
   cleanup: (() => Promise<void>) | null
 }
 
@@ -66,6 +89,7 @@ export class Setup {
     const job: LiveJob = {
       view: { kind, title, status: 'running', message: '進行中…', url: null, waitingForCode: false, log: [], startedAt: Date.now(), endedAt: null },
       child: null,
+      kill: null,
       cleanup: null
     }
     this.job = job
@@ -88,6 +112,7 @@ export class Setup {
     job.view.waitingForCode = false
     job.view.endedAt = Date.now()
     job.child = null
+    job.kill = null
     const cleanup = job.cleanup
     job.cleanup = null
     await cleanup?.().catch(() => {})
@@ -95,9 +120,12 @@ export class Setup {
   }
 
   private async step(job: LiveJob, label: string, cmd: string, args: string[], timeoutMs: number, env?: Record<string, string>): Promise<RunResult> {
+    // A cancelled job (or a deactivated plugin) runs nothing more.
+    if (job.view.status !== 'running') throw new Error(job.view.message)
     job.view.message = label
     this.log(job, `$ ${[cmd.split(/[\\/]/).pop(), ...args].join(' ')}`)
-    const r = await run(cmd, args, timeoutMs, { env })
+    const r = await run(cmd, args, timeoutMs, { env, onSpawn: (kill) => (job.kill = kill) })
+    job.kill = null
     this.log(job, r.stdout.slice(-2000))
     this.log(job, r.stderr.slice(-2000))
     return r
@@ -200,6 +228,12 @@ export class Setup {
 
   // ---------------------------------------------------------------- sign-in
 
+  /** Codex: signs in again and refreshes the saved account in place (ccswap updates an account
+   *  it has), but only when the sign-in is for `email` (Q15): another account is not added. */
+  async reloginCodex(email: string): Promise<void> {
+    return this.addCodex(email)
+  }
+
   /** Signs in another account in a throwaway profile and adds it to ccswap. */
   async addAccount(provider: Provider, email?: string): Promise<void> {
     if (provider === 'claude') return this.addClaude(email)
@@ -233,8 +267,9 @@ export class Setup {
   }
 
   /** `codex login` into a throwaway CODEX_HOME (file credential store, which ccswap needs),
-   *  then `ccswap codex add` from it. Re-adding an account ccswap has refreshes it. */
-  private async addCodex(): Promise<void> {
+   *  then `ccswap codex add` from it. Re-adding an account ccswap has refreshes it. With
+   *  `expected`, the sign-in must be for that account (read from the new auth.json). */
+  private async addCodex(expected?: string): Promise<void> {
     const ccswap = findCcswap()
     const codex = findCli('codex')
     if (!ccswap) throw Object.assign(new Error('請先安裝 ccswap'), { code: 'unavailable' })
@@ -245,6 +280,12 @@ export class Setup {
     job.cleanup = () => m.rm(home, { recursive: true, force: true })
     const env = { CODEX_HOME: home }
     this.signIn(job, codex, ['login', '-c', 'cli_auth_credentials_store="file"'], env, async () => {
+      if (expected !== undefined) {
+        const auth = await m.readFile(m.path.join(home, 'auth.json')).catch(() => null)
+        const signedIn = auth === null ? null : codexEmailFromAuth(auth)
+        // An account that cannot be told counts as another one: nothing is added.
+        if (!signedIn || !sameEmail(signedIn, expected)) throw new Error(`登入的是${signedIn ? ` ${signedIn}` : '（無法確認的帳號）'}，不是 ${expected}；未加入 ccswap`)
+      }
       const r = await this.step(job, '把新的 Codex 登入加入 ccswap…', ccswap, ['codex', 'add'], 60000, env)
       if (r.code !== 0) throw new Error(`ccswap codex add 失敗：${(r.stderr || r.stdout).trim().slice(-200)}`)
       return `已加入 ${providerLabel('codex')} 帳號`
@@ -316,11 +357,14 @@ export class Setup {
     this.log(job, '（已送出代碼）')
   }
 
-  cancel(): void {
+  /** Ends the running job: its process is killed at once (before the first await, so a plugin
+   *  being deactivated stops it even if Orca does not wait), then its temporary folder is removed. */
+  cancel(): Promise<void> {
     const job = this.job
-    if (!job || job.view.status !== 'running') return
+    if (!job || job.view.status !== 'running') return Promise.resolve()
     job.child?.kill()
-    void this.finish(job, 'cancelled', '已取消')
+    job.kill?.()
+    return this.finish(job, 'cancelled', '已取消')
   }
 
   dismiss(): void {

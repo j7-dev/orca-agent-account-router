@@ -107,3 +107,31 @@ test(`${CREATED} ensureChain 依序查出 workspace 與它的上層，最多 3 �
   assert.equal(t.get('d'), undefined, '第 4 層以上不查')
   assert.deepEqual(m.unexpected, [])
 })
+
+const LAUNCH = '[launch/啟動agent前改寫指令]'
+
+test(`${LAUNCH} 上下層共用預算：時限內沒查完的上層當作不存在 — ensureChain 回報 timedOut`, async () => {
+  const { m, t } = setup([
+    { id: 'z', path: '/z', parent: 'id:a' },
+    { id: 'a', path: '/a' }
+  ])
+  m.script({ match: 'orca-ide worktree show --worktree id:a --json', stdout: '{}', delayMs: 1000 })
+  assert.deepEqual(await t.ensureChain('z', 300), { timedOut: true })
+  assert.deepEqual(t.places('z', []).parents, [])
+  for (const c of m.children) c.kill()
+})
+
+test(`${LAUNCH} 上下層共用預算：git 還沒回來時只有暫定節點，不進 snapshot — 暫定節點`, async () => {
+  const { m } = setup([{ id: 'z', path: '/z' }])
+  m.script({ match: 'git -C /z rev-parse --path-format=absolute --git-common-dir', stdout: '/repo/.git\n', delayMs: 400 })
+  let late = 0
+  const t2 = new Topology(async () => CLI, () => late++)
+  assert.deepEqual(await t2.ensureChain('z', 200), { timedOut: true })
+  assert.deepEqual({ path: t2.get('z')?.path, gitRoot: t2.get('z')?.gitRoot }, { path: '/z', gitRoot: null })
+  assert.deepEqual(t2.snapshot(), {})
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(t2.get('z')?.gitRoot, '/repo')
+  assert.deepEqual(Object.keys(t2.snapshot()).sort(), ['id:z', 'z'])
+  assert.equal(late, 1, 'the late answer is reported (the worker saves the topology then)')
+  for (const c of m.children) c.kill()
+})

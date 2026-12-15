@@ -4,6 +4,7 @@
 // workspace elsewhere it must not show "unbound" (it cannot know) nor rewrite the launch with
 // this machine's ccswap path: the plugin installed on that host decides there.
 import type { RemoteRow } from './protocol'
+import { samePath } from './resolve'
 
 export type HostKind = 'local' | 'ssh' | 'runtime' | 'other'
 
@@ -51,14 +52,36 @@ export function remoteHosts(rows: readonly { id: string; name: string; path: str
     .map((r) => remoteRow(r.hostId as string, { id: r.id, name: r.name || null, path: r.path }))
 }
 
+/** A workspace on this machine, as `workspace.list` gives it (Q10 / Q2). */
+export interface LocalRow {
+  id: string
+  name: string | null
+  path: string
+}
+
+/** The workspaces Orca lists that are on this machine (hostId `local` or empty). */
+export function localHosts(rows: readonly { id: string; name: string; path: string; hostId: string | null }[]): LocalRow[] {
+  return rows.filter((r) => hostKind(r.hostId) === 'local').map((r) => ({ id: r.id, name: r.name || null, path: r.path }))
+}
+
+/** The repo id of a `<repoId>::<path>` workspace id, or null for a plain one. */
+const repoOf = (id: string): string | null => (id.includes('::') ? id.slice(0, id.indexOf('::')) : null)
+
 /** The remote row for a workspace id as hooks and `workspace.readContext` give it. Those ids are
- *  not always `workspace.list`'s (a worktree's is `<repoId>::<path>`), so the path counts too. */
-export function findRemote(rows: readonly RemoteRow[], workspaceId: string): RemoteRow | null {
-  return (
-    rows.find(
-      (r) => r.workspaceId === workspaceId || (!!r.path && workspaceId.endsWith(`::${r.path}`)) || r.workspaceId.endsWith(`::${workspaceId}`)
-    ) ?? null
-  )
+ *  not always `workspace.list`'s (a worktree's is `<repoId>::<path>`), so the path counts too.
+ *  A match on the path alone is checked again (Q10): when both ids carry a repo id they must be
+ *  the same, and otherwise a workspace of this machine (`locals`) at that path means it is here. */
+export function findRemote(rows: readonly RemoteRow[], workspaceId: string, locals: readonly LocalRow[] = []): RemoteRow | null {
+  const exact = rows.find((r) => r.workspaceId === workspaceId)
+  if (exact) return exact
+  const byPath = (r: RemoteRow) => (!!r.path && workspaceId.endsWith(`::${r.path}`)) || r.workspaceId.endsWith(`::${workspaceId}`)
+  const confirmed = (r: RemoteRow) => {
+    const mine = repoOf(workspaceId)
+    const theirs = repoOf(r.workspaceId)
+    if (mine !== null && theirs !== null) return mine === theirs
+    return !locals.some((l) => samePath(l.path, r.path))
+  }
+  return rows.find((r) => byPath(r) && confirmed(r)) ?? null
 }
 
 /** When the focused workspace cannot be found at all: the usual cause is that it is remote. */

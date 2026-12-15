@@ -309,3 +309,19 @@ for (const [email, warning] of [
     await finish(r)
   })
 }
+
+// ---------------------------------------------------------------- Q2: workspace.list fills in the path without an Orca CLI
+
+test(`${GROUP} 沒有 Orca CLI、topology 也沒有記錄時，以 workspace.list 的 path 顯示聚焦的本機 workspace — 沒有 Orca CLI 時仍顯示目前 workspace 的綁定`, async () => {
+  const r = await mount({}, { workspaces: [{ id: 'w7', kind: 'worktree', name: 'dev', path: `${HOME}/DEV`, branch: null, hostId: 'local' }] })
+  const s = await get(r, 'w7')
+  assert.deepEqual(s.workspace, { workspaceId: 'w7', name: 'dev', path: `${HOME}/DEV`, gitRoot: null })
+  assert.equal(s.workspaceNote, null)
+  const c = provider(s, 'claude').current
+  assert.deepEqual(
+    { source: c?.source, email: c?.email, matchedPath: c?.matchedPath, detail: c?.detail },
+    { source: 'direct', email: 'me@example.com', matchedPath: `${HOME}/DEV`, detail: '直接綁定此目錄' }
+  )
+  assert.equal(s.health.orcaCli, false)
+  await finish(r)
+})

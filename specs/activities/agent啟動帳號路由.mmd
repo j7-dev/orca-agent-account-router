@@ -31,11 +31,11 @@ flowchart TD
     %% [BRANCH:1c:遠端] @Orca {features/launch/啟動agent前改寫指令.feature}
     B1c_remote["照原樣啟動＋紀錄「由那台的 plugin 決定」"]
 
-    %% 裁決 Q6【待實作】：git 查詢也算進 1.3 秒預算；逾時沒查完的上層在啟動紀錄註明「上層查詢逾時」。
+    %% 裁決 Q6（v0.4.0 實作）：git 查詢也算進 1.3 秒預算；逾時沒查完的上層在啟動紀錄註明「上層查詢逾時」。
     %% [STEP:2] @Orca {features/launch/啟動agent前改寫指令.feature}
     S2["@Orca<br/>重讀 Claude 綁定＋查 workspace 路徑與上下層（含 git 查詢共 1.3 秒預算）"]
 
-    %% 裁決 Q2【待實作】：workspace 路徑先查 topology；查不到時用 host API workspace.list 的 path 補上。
+    %% 裁決 Q2（v0.4.0 實作）：workspace 路徑先查 topology；查不到時用 host API workspace.list 的 path 補上。
     %% 只有兩者都查不到才走 B2a_unknown。沒有 Orca CLI 時目錄 / 專案綁定仍生效，只失去「沿用上層」。
     %% [DECISION:2a] 查得到 workspace 自己的路徑？
     D2a{"workspace 已知？"}

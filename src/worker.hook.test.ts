@@ -398,3 +398,106 @@ for (const [name, make, command, expected, codexHome] of [
     await finish(r)
   })
 }
+
+// ---------------------------------------------------------------- Q10: same path on this machine and on another host
+
+const ROUTE_REMOTE = '[routing/遠端workspace判定]'
+test(`${ROUTE_REMOTE} 只靠路徑後綴命中時要再消歧 — 本機也有同路徑的 workspace 時 hook 照本機綁定改寫`, async () => {
+  const SEO = '/home/u/.orca/bots/seo'
+  const LOCAL_ID = `localrepo::${SEO}`
+  const r = await mount(
+    { claudeBindings: { ...BINDINGS, [SEO]: 'b@x.com' } },
+    {
+      known: [...WORKSPACES, { id: LOCAL_ID, path: SEO, name: 'seo' }],
+      workspaces: [
+        { id: 'c', kind: 'folder', name: '行銷 bot', path: SEO, branch: null, hostId: 'runtime:abc' },
+        { id: LOCAL_ID, kind: 'worktree', name: 'seo', path: SEO, branch: 'main', hostId: 'local' }
+      ]
+    }
+  )
+  const { decision } = await launch(r, 'claude', LOCAL_ID, 'claude')
+  assert.equal(kept(decision).command, `${CCSWAP} run b@x.com --`)
+  const [row] = await launches(r, 1)
+  assert.deepEqual({ workspaceId: row.workspaceId, source: row.source, email: row.email }, { workspaceId: LOCAL_ID, source: 'direct', email: 'b@x.com' })
+  // The remote one is still remote.
+  assert.equal(kept((await launch(r, 'claude', 'c', 'claude')).decision).command, 'claude')
+  await finish(r)
+})
+
+// ---------------------------------------------------------------- Q2: workspace.list fills in the path without an Orca CLI
+
+type ListRow = NonNullable<RouterHost['workspaces']>[number]
+const listed = (id: string, name: string, path: string, hostId: string | null = 'local'): ListRow => ({ id, kind: 'worktree', name, path, branch: null, hostId })
+
+test(`${GROUP} 找不到 Orca CLI、topology 也沒有記錄時，用 workspace.list 的 path 補上 — 沒有 Orca CLI 時直接綁定的目錄仍以綁定帳號啟動`, async () => {
+  const r = await mount({}, { workspaces: [listed('w7', 'new', '/home/u/DEV/client')] })
+  const { decision } = await launch(r, 'claude', 'w7', 'claude')
+  assert.equal(kept(decision).command, `${CCSWAP} run b@x.com --`)
+  const [row] = await launches(r, 1)
+  assert.deepEqual(
+    { provider: row.provider, workspaceId: row.workspaceId, email: row.email, source: row.source, detail: row.detail },
+    { provider: 'claude', workspaceId: 'w7', email: 'b@x.com', source: 'direct', detail: '直接綁定此目錄' }
+  )
+  await finish(r)
+})
+
+test(`${GROUP} 找不到 Orca CLI、topology 也沒有記錄時，用 workspace.list 的 path 補上 — 沒有 Orca CLI 時派出的 worker 無法沿用上層`, async () => {
+  const r = await mount({}, { workspaces: [listed('w8', 'goby', '/home/u/orca/ws/fresh')] })
+  const { decision } = await launch(r, 'claude', 'w8', 'claude')
+  assert.equal(kept(decision).command, 'claude')
+  const [row] = await launches(r, 1)
+  assert.deepEqual({ provider: row.provider, workspaceId: row.workspaceId, source: row.source }, { provider: 'claude', workspaceId: 'w8', source: 'default' })
+  await finish(r)
+})
+
+test(`${GROUP} 找不到 Orca CLI、topology 也沒有記錄時，用 workspace.list 的 path 補上 — 補上的路徑仍查 git 取得原 repo（專案綁定生效）`, async () => {
+  const r = await mount(
+    { gitRoots: { '/home/u/orca/ws/fresh': '/home/u/DEV/client' } },
+    { workspaces: [listed('w10', 'fresh', '/home/u/orca/ws/fresh')] }
+  )
+  const { decision } = await launch(r, 'claude', 'repo::/home/u/orca/ws/fresh', 'claude')
+  assert.equal(kept(decision).command, `${CCSWAP} run b@x.com --`)
+  const [row] = await launches(r, 1)
+  assert.equal(row.source, 'project')
+  await finish(r)
+})
+
+test(`${GROUP} 找不到 Orca CLI、topology 也沒有記錄時，用 workspace.list 的 path 補上 — 其他主機的列不拿來補（ASM-2）`, async () => {
+  // `other::/home/u/DEV/client` is not the ssh one (another repo id), and a remote path means nothing here.
+  const r = await mount({}, { workspaces: [listed('repo::/home/u/DEV/client', 'x', '/home/u/DEV/client', 'ssh:devbox')] })
+  const { decision } = await launch(r, 'claude', 'other::/home/u/DEV/client', 'claude')
+  assert.equal(kept(decision).command, 'claude')
+  const [row] = await launches(r, 1)
+  assert.equal(row.detail, '查不到 workspace：照原樣啟動')
+  await finish(r)
+})
+
+test(`${GROUP} 找不到 Orca CLI、topology 也沒有記錄時，用 workspace.list 的 path 補上 — 補上的節點不寫進 topology，之後 Orca CLI 查得到時仍會查上層（R7）`, async () => {
+  // The CLI does not know w7 at first (ASM-1: a failed lookup falls back too), then does, with a parent.
+  let known = false
+  const r = await mount(
+    {
+      orcaCli: true,
+      workspaces: WORKSPACES,
+      commands: [
+        {
+          match: 'orca-ide worktree show --worktree id:w7 --json',
+          respond: () =>
+            known
+              ? { stdout: JSON.stringify({ result: { worktree: { id: 'w7', path: '/home/u/orca/ws/w7', displayName: 'w7', parent: { selector: 'id:bot' } } } }) }
+              : { code: 1, stderr: 'worktree not found: id:w7' }
+        }
+      ]
+    },
+    { workspaces: [listed('w7', 'w7', '/home/u/orca/ws/w7')] }
+  )
+  assert.equal(kept((await launch(r, 'claude', 'w7', 'claude')).decision).command, 'claude')
+  assert.equal((await launches(r, 1))[0].source, 'default')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const topology = r.host.data().storage.topology as Record<string, unknown> | undefined
+  assert.ok(!topology || !('w7' in topology || 'id:w7' in topology), 'the workspace.list node is not saved')
+  known = true
+  assert.equal(kept((await launch(r, 'claude', 'w7', 'claude')).decision).command, `${CCSWAP} run c@x.com --`)
+  assert.equal((await launches(r, 2))[0].source, 'inherited')
+  await finish(r)
+})

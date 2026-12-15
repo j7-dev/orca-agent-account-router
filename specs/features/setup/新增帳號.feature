@@ -128,7 +128,7 @@ Feature: 新增帳號
         | ccswap add 失敗並輸出 "boom"  | ccswap add 失敗：boom       |
 
   Rule: 後置（狀態）- 工作結束（完成、失敗、取消）時刪除暫時設定資料夾
-    # plugin 停用時的處理見 orca-events/啟用plugin.feature 的 @pending Rule（裁決 Q16）。
+    # plugin 停用時的處理見 orca-events/啟用plugin.feature 的「停用時取消進行中的設定工作」Rule（裁決 Q16，v0.4.0 實作）。
 
     Example: 完成後暫時資料夾被刪除
       Given 新增 Claude 帳號的工作進行中，暫時資料夾為 "/tmp/agent-account-router-abc"

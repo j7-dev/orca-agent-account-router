@@ -10,7 +10,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import type { JsonValue } from 'orca/host'
 import './protocol'
 import type { AccountRow, BotRow, CurrentRow, LaunchRow, ProjectRow, ProviderState, RemoteRow, RouterState, WorkspaceRow } from './protocol'
-import { UNKNOWN_WORKSPACE_NOTE, findRemote, remoteAdvice, remoteHosts } from './remote'
+import { UNKNOWN_WORKSPACE_NOTE, findRemote, localHosts, remoteAdvice, remoteHosts, type LocalRow } from './remote'
 import { wrapCommand } from './command'
 import { Bindings } from './bindings'
 import { PROVIDERS, isProvider, providerForAgent, providerLabel, type Provider } from './providers'
@@ -24,6 +24,7 @@ import {
   findCli,
   findClaude,
   findOrcaCli,
+  gitRootOf,
   listWorktreeIds,
   machine,
   readAccounts,
@@ -36,7 +37,7 @@ import {
   type MachineTimers,
   type RouterHealth
 } from './system'
-import { Topology, type Snapshot } from './topology'
+import { Topology, placeOf, type Node, type Snapshot } from './topology'
 
 const TOPOLOGY_KEY = 'topology'
 const LAUNCHES_KEY = 'launches'
@@ -77,8 +78,16 @@ interface Cache {
   loginAt: number
 }
 
+interface StatusView {
+  text: string
+  tone: 'neutral' | 'accent' | 'warning'
+  tooltip: string
+}
+
 /** The long-lived timers, with the timer API that made them (deactivate clears through it). */
 let timers: { api: MachineTimers; handles: unknown[] } | null = null
+/** The running worker's setup jobs: deactivate cancels the one in progress (Q16). */
+let live: { setup: Setup } | null = null
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const cache: Cache = {
@@ -96,7 +105,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
   let cliPath: string | null | undefined
   const cli = async () => (cliPath !== undefined ? cliPath : (cliPath = await findOrcaCli()))
-  const topology = new Topology(cli)
+  // A lookup that outlived the launch hook's budget is saved once it is done (Q6).
+  const topology = new Topology(cli, () => saveTopology())
   const bindings = new Bindings(orca.storage)
   const changed = () => orca.panels.post('state.changed', { at: Date.now() })
   const saveTopology = () => void orca.storage.set(TOPOLOGY_KEY, topology.snapshot() as unknown as JsonValue).catch(() => {})
@@ -112,9 +122,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
     lastJobStatus = status
   })
+  live = { setup }
 
   // ------------------------------------------------------------------ workspaces on other hosts
   let remotes: RemoteRow[] = []
+  /** This machine's rows of the same list: they tell a same-path workspace here from one there (Q10). */
+  let locals: LocalRow[] = []
   let remotesAt = 0
 
   /** Re-reads which workspaces are on another host (at most every `maxAgeMs`). */
@@ -123,6 +136,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       const res = await orca.host.call('workspace.list', {})
       remotes = remoteHosts(res.workspaces)
+      locals = localHosts(res.workspaces)
       remotesAt = Date.now()
     } catch {
       // Keep what was known.
@@ -130,8 +144,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   async function remoteOf(workspaceId: string, maxAgeMs: number): Promise<RemoteRow | null> {
-    if (!findRemote(remotes, workspaceId)) await refreshRemotes(maxAgeMs)
-    return findRemote(remotes, workspaceId)
+    if (!findRemote(remotes, workspaceId, locals)) await refreshRemotes(maxAgeMs)
+    return findRemote(remotes, workspaceId, locals)
   }
 
   /** DeepSeek rules apply to Claude only, and only through a router script (`ok` or `outdated`):
@@ -142,8 +156,42 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const warningFor = (provider: Provider, email: string | null): string | null =>
     accountWarning(email, cache.accountsFrom[provider] === 'none' ? null : cache.accounts[provider])
 
+  // ------------------------------------------------------------------ workspaces only workspace.list knows (Q2)
+  /** Filled in from workspace.list when the topology has no node: no parent (only the Orca CLI
+   *  knows those). Kept in memory only, never in the topology or storage, so that a later CLI
+   *  answer still gets asked for (and brings the parents). */
+  const listed = new Map<string, Node>()
+
+  /** This machine's workspace.list row for a hook / readContext id (ASM-2: same id, or `::<path>`). */
+  const localRowOf = (workspaceId: string): LocalRow | null =>
+    locals.find((l) => l.id === workspaceId || (!!l.path && workspaceId.endsWith(`::${l.path}`))) ?? null
+
+  /** When the topology has no node for the workspace, its path from workspace.list (with its git
+   *  root, asked within what is left until `deadline`). */
+  async function fallbackPlace(workspaceId: string, deadline: number): Promise<void> {
+    if (topology.get(workspaceId)) return
+    await refreshRemotes(30_000)
+    const row = localRowOf(workspaceId)
+    if (!row) {
+      listed.delete(workspaceId)
+      return
+    }
+    const had = listed.get(workspaceId)
+    if (had && had.path === row.path) return
+    const gitRoot = await gitRootOf(row.path, Math.max(150, deadline - Date.now()))
+    listed.set(workspaceId, { id: workspaceId, path: row.path, name: row.name, parent: null, gitRoot, at: Date.now() })
+  }
+
+  /** The workspace and its parents: from the topology, else (no parents) from workspace.list. */
+  const placesOf = (workspaceId: string) => {
+    const known = topology.places(workspaceId, cache.bots)
+    if (known.self) return known
+    const node = listed.get(workspaceId)
+    return { self: node ? placeOf(node, cache.bots) : null, parents: [] }
+  }
+
   const resolveFor = (provider: Provider, workspaceId: string): { res: Resolution; ws: WorkspaceRow } | null => {
-    const { self, parents } = topology.places(workspaceId, cache.bots)
+    const { self, parents } = placesOf(workspaceId)
     if (!self) return null
     const res = resolveAccount(self, parents, bindings.get(provider), rulesFor(provider))
     return { res, ws: { workspaceId, name: self.name ?? null, path: self.path, gitRoot: self.gitRoot ?? null } }
@@ -241,15 +289,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  async function updateStatusBar(): Promise<void> {
+  /** What the status bar shows for the focused workspace. */
+  async function computeStatus(): Promise<StatusView> {
     const id = cache.focused
     const remote = id ? await remoteOf(id, 5_000) : null
-    if (remote) {
-      await orca.host
-        .call('statusBar.update', { id: STATUS_ID, text: '帳號：由遠端決定', tone: 'warning', tooltip: remoteAdvice(remote) })
-        .catch(() => {})
-      return
-    }
+    if (remote) return { text: '帳號：由遠端決定', tone: 'warning', tooltip: remoteAdvice(remote) }
     if (id) await topology.ensureChain(id, 3000)
     const parts: string[] = []
     const tips: string[] = []
@@ -265,10 +309,23 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }
       tips.push(`${p.label}：${r.res.email ?? (r.res.source === 'deepseek' ? 'DeepSeek' : '預設')}（${describe(r.res)}）`)
     }
-    const text = parts.length ? parts.join(' · ') : '帳號：預設'
-    await orca.host
-      .call('statusBar.update', { id: STATUS_ID, text, tone: bound ? 'accent' : 'neutral', tooltip: tips.join('\n') || 'Agent 帳號路由' })
-      .catch(() => {})
+    return { text: parts.length ? parts.join(' · ') : '帳號：預設', tone: bound ? 'accent' : 'neutral', tooltip: tips.join('\n') || 'Agent 帳號路由' }
+  }
+
+  /** The status bar Orca last accepted (JSON), so the 30 s re-read sends only a change (Q19). */
+  let lastStatus: string | null = null
+
+  /** `onlyIfChanged`: the 30 s re-read (ASM-9); focus changes, bind / unbind and start-up always send. */
+  async function updateStatusBar(onlyIfChanged = false): Promise<void> {
+    const view = await computeStatus()
+    const key = JSON.stringify(view)
+    if (onlyIfChanged && key === lastStatus) return
+    try {
+      await orca.host.call('statusBar.update', { id: STATUS_ID, ...view })
+      lastStatus = key
+    } catch {
+      // Not shown: the next re-read tries again.
+    }
   }
 
   async function appendLaunch(row: LaunchRow): Promise<void> {
@@ -296,7 +353,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (remote) {
       workspaceNote = remoteAdvice(remote)
     } else if (workspaceId) {
-      await topology.ensureChain(workspaceId, 4000)
+      const deadline = Date.now() + 4000
+      await topology.ensureChain(workspaceId, deadline - Date.now())
+      await fallbackPlace(workspaceId, deadline)
       workspace = resolveFor('claude', workspaceId)?.ws ?? null
       if (!workspace) workspaceNote = UNKNOWN_WORKSPACE_NOTE
     } else {
@@ -384,6 +443,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.hooks.on('agent.launch.before', async (event, next) => {
     const provider = providerForAgent(event.agent)
     if (!provider) return
+    const deadline = Date.now() + HOOK_LOOKUP_MS
     const id = event.workspaceId
     if (!id) {
       void appendLaunch({ at: Date.now(), provider, workspaceId: null, name: null, email: null, source: 'unknown', detail: '沒有 workspace：照原樣啟動' }).catch(() => {})
@@ -397,7 +457,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
     // Re-reading mappings.json keeps a binding made outside Orca (`ccswap map`) in effect at once.
     if (provider === 'claude') await bindings.reloadClaude()
-    await topology.ensureChain(id, HOOK_LOOKUP_MS)
+    // One budget from the hook's start (ASM-4): the workspace, its parents, and their git lookups.
+    const { timedOut } = await topology.ensureChain(id, deadline - Date.now())
+    if (timedOut) orca.log(`launch hook: the workspace lookup for ${id} ran out of time; parents not found in time are left out`)
+    await fallbackPlace(id, deadline)
     const r = resolveFor(provider, id)
     if (!r) {
       void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: null, email: null, source: 'unknown', detail: '查不到 workspace：照原樣啟動' }).catch(() => {})
@@ -411,7 +474,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const how = !email ? '' : command ? '' : ccswap && cache.runSupport[provider] ? '（啟動指令格式不認得，未套用）' : '（ccswap 無法替此 agent 指定帳號，未套用）'
     // A stale account is still used (ccswap reports it at start-up); the log says so (Q5, ASM-6).
     const warning = warningFor(provider, email)
-    const logged = detail + (warning ? `（警告：${warning}）` : '') + how
+    // Only where the missing parents could have changed the answer (ASM-3).
+    const late = timedOut && (r.res.source === 'default' || r.res.source === 'inherited') ? '（上層查詢逾時）' : ''
+    const logged = detail + late + (warning ? `（警告：${warning}）` : '') + how
     void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: r.ws.name, email: command || provider === 'claude' ? r.res.email : null, source: r.res.source, detail: logged }).catch(() => {})
     void Promise.resolve().then(saveTopology)
     if (!email) return
@@ -480,8 +545,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('account.relogin', async ({ workspaceId, provider, number, email }) => {
     const p = checkProvider(provider)
     if (!Number.isInteger(number) || number < 1) throw Object.assign(new Error('帳號編號不對'), { code: 'invalid_params' })
-    // Claude: ccswap relogin. Codex: signing in again refreshes the saved account in place.
+    // Claude: ccswap relogin. Codex: signing in again refreshes the saved account in place, when it
+    // is the same account (Q15).
     if (p === 'claude') await setup.relogin(number)
+    else if (p === 'codex') await setup.reloginCodex(email)
     else await setup.addAccount(p, email)
     return state(workspaceId)
   })
@@ -500,7 +567,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   orca.panels.handle('job.cancel', async ({ workspaceId }) => {
-    setup.cancel()
+    await setup.cancel()
     return state(workspaceId)
   })
 
@@ -558,14 +625,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     api,
     handles: [
       api.setTimeout(() => void autoSetup().catch(() => {}), 15_000),
-      api.setInterval(() => void reloadLocal().catch(() => {}), 30_000),
+      api.setInterval(() => void reloadLocal().then(() => updateStatusBar(true)).catch(() => {}), 30_000),
       api.setInterval(() => void reloadAccounts().then(changed).catch(() => {}), 10 * 60_000),
       api.setInterval(() => void scan(false), 5 * 60_000)
     ]
   }
 }
 
-export function deactivate(): void {
+/** Clears the timers and cancels a setup job in progress: its process is killed straight away,
+ *  then its temporary folder (it holds credentials) is removed (Q16). */
+export async function deactivate(): Promise<void> {
   if (timers) for (const t of timers.handles) timers.api.clear(t)
   timers = null
+  const running = live
+  live = null
+  await running?.setup.cancel().catch(() => {})
 }
