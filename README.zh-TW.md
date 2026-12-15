@@ -8,7 +8,7 @@
 
 帳號由第三方多帳號工具 [ccswap](https://github.com/errhythm/ccswap) 管理，plugin 會自動安裝並設定好。
 
-<img src="docs/panel.png" alt="Agent Account Router 面板：目前 workspace 的 Claude Code 與 Codex 帳號，以及綁定選單" width="354">
+<img src="docs/panel-current.png" alt="「目前」檢視：目前 workspace 的 Claude Code 與 Codex 帳號，以及綁定選單" width="340"> <img src="docs/panel-manage.png" alt="「管理」檢視：所有 Orca bot 的綁定、啟動紀錄與優先順序" width="340">
 
 ## 功能
 

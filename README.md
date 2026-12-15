@@ -8,7 +8,7 @@ An [Orca](https://github.com/stablyai/orca) plugin that lets each **project, fol
 
 Accounts are managed by [ccswap](https://github.com/errhythm/ccswap), a third-party multi-account tool. The plugin installs and sets ccswap up for you.
 
-<img src="docs/panel.png" alt="The Agent Account Router panel: the focused workspace's Claude Code and Codex accounts, with pickers to bind them" width="354">
+<img src="docs/panel-current.png" alt="Current view: the focused workspace's Claude Code and Codex accounts, with the picker that binds it" width="340"> <img src="docs/panel-manage.png" alt="Manage view: every Orca bot's binding, the launch log and the order of precedence" width="340">
 
 ## What it does
 
