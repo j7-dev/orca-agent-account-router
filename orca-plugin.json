@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-account-router",
   "name": "Agent Account Router",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Use a different Claude Code or Codex account per project, folder and Orca bot (via ccswap). Workers Orca dispatches keep the account of the workspace that sent them.",
   "license": "MIT",
   "repository": "https://github.com/j7-dev/orca-agent-account-router",
