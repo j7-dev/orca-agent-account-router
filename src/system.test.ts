@@ -50,3 +50,14 @@ test('the Orca CLI is looked for next to the running Orca, then where Orca regis
   // Never the GNOME screen reader's plain `orca` on Linux.
   assert.ok(!linux.some((p) => p.endsWith('/orca') && !p.includes('linux-orca-cli-shim')))
 })
+
+test("ccswap's data folder per platform, as ccswap picks it", async () => {
+  const { ccswapDataDir } = await import('./system')
+  const { join } = await import('node:path')
+  assert.equal(ccswapDataDir('linux', {}, '/h'), join('/h', '.local', 'share', 'claude-swap'))
+  assert.equal(ccswapDataDir('linux', { XDG_DATA_HOME: '/data' }, '/h'), join('/data', 'claude-swap'))
+  assert.equal(ccswapDataDir('linux', { XDG_DATA_HOME: '~/d' }, '/h'), join('/h/d', 'claude-swap'))
+  assert.equal(ccswapDataDir('linux', { XDG_DATA_HOME: 'relative' }, '/h'), join('/h', '.local', 'share', 'claude-swap'))
+  assert.equal(ccswapDataDir('win32', {}, '/h'), join('/h', '.claude-swap-backup'))
+  assert.equal(ccswapDataDir('darwin', {}, '/h'), join('/h', '.claude-swap-backup'))
+})

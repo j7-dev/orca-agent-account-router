@@ -11,7 +11,19 @@ import type { Provider } from './providers'
 
 export const HOME = homedir()
 export const BOTS_DIR = join(HOME, '.orca', 'bots')
-const SWAP_DIR = join(HOME, '.local', 'share', 'claude-swap')
+/** ccswap's data folder (mappings.json, sequence.json), as ccswap's paths.get_backup_root()
+ *  picks it: `$XDG_DATA_HOME/claude-swap` or `~/.local/share/claude-swap` on Linux (and WSL),
+ *  `~/.claude-swap-backup` on macOS and Windows. */
+export function ccswapDataDir(platform: string = process.platform, env: Record<string, string | undefined> = process.env, home: string = HOME): string {
+  if (platform === 'linux') {
+    let xdg = env.XDG_DATA_HOME ?? ''
+    if (xdg.startsWith('~')) xdg = home + xdg.slice(1)
+    if (xdg.startsWith('/')) return join(xdg, 'claude-swap')
+    return join(home, '.local', 'share', 'claude-swap')
+  }
+  return join(home, '.claude-swap-backup')
+}
+const SWAP_DIR = ccswapDataDir()
 const RULES_DIR = join(HOME, '.config', 'claude-router')
 export const ROUTER_LIVE = join(HOME, '.local', 'bin', 'claude')
 export const ROUTER_MASTER = join(HOME, '.local', 'share', 'claude-router', 'claude')

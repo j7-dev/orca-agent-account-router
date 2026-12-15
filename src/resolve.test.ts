@@ -92,3 +92,15 @@ test('Windows paths: either separator, any case, trailing separators', async () 
   // POSIX paths keep their case.
   assert.ok(!samePath('/Home/me', '/home/me'))
 })
+
+test('a lower-cased ccswap mapping on Windows still binds the bot folder', async () => {
+  const { resolveAccount } = await import('./resolve')
+  const r = resolveAccount(
+    { path: 'C:\\Users\\user\\.orca\\bots\\jerry', name: 'Jerry' },
+    [],
+    [{ path: 'c:\\users\\user\\.orca\\bots\\jerry', email: 'a@x.com' }],
+    { paths: [], bots: [] }
+  )
+  assert.equal(r.source, 'direct')
+  assert.equal(r.email, 'a@x.com')
+})
