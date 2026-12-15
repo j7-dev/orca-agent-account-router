@@ -116,3 +116,58 @@ test('forgetting a workspace loaded from storage drops both of its keys', async 
   assert.equal(t.get('id:w5'), undefined)
   assert.ok(t.get('w6'))
 })
+
+// ---------------------------------------------------------------- routing/帳號解析優先序 (gaps the tests above leave)
+
+const ROUTING = '[routing/帳號解析優先序]'
+
+test(`${ROUTING} 上層 workspace 沒有名稱時來源說明改用它的路徑 — 沒名稱的上層以路徑顯示`, () => {
+  const r = resolveAccount({ path: '/w' }, [{ path: '/home/u/.orca/bots/pm' }], maps, noRules)
+  assert.equal(describe(r), '沿用上層 workspace「/home/u/.orca/bots/pm」（/home/u/.orca/bots/pm）')
+})
+
+test(`${ROUTING} 沿用上層的說明寫出上層名稱與比對到的綁定 — 派出的 worker 沿用最近有綁定的上層 bot`, () => {
+  const r = resolveAccount(
+    { path: '/home/u/orca/workspaces/site/goby', gitRoot: '/srv/site' },
+    [{ path: '/tmp/nothing' }, { path: '/home/u/.orca/bots/pm', name: 'PM bot' }],
+    maps,
+    noRules
+  )
+  assert.equal(describe(r), '沿用上層 workspace「PM bot」（/home/u/.orca/bots/pm）')
+  assert.equal(r.matchedPath, '/home/u/.orca/bots/pm')
+})
+
+test(`${ROUTING} 綁定與上層沿用都只看同一種 agent 的綁定 — 上層只綁了 Claude 時 Codex worker 用預設`, () => {
+  // The caller passes the codex mappings only (worker.ts: bindings.get(provider)).
+  const codexMaps = [{ path: '/home/u/DEV/client', email: 'codex@x' }]
+  const r = resolveAccount({ path: '/w' }, [{ path: '/home/u/.orca/bots/pm', name: 'PM bot' }], codexMaps, noRules)
+  assert.equal(r.source, 'default')
+  assert.equal(r.email, null)
+})
+
+test(`${ROUTING} 只有 Claude 會套用 DeepSeek 規則 — Codex 傳入空規則時用 Codex 綁定`, () => {
+  const r = resolveAccount({ path: '/home/u/DEV/client/w' }, [], [{ path: '/home/u/DEV/client', email: 'codex@x' }], noRules)
+  assert.deepEqual({ source: r.source, email: r.email, matchedPath: r.matchedPath }, { source: 'ancestor', email: 'codex@x', matchedPath: '/home/u/DEV/client' })
+})
+
+for (const [kind, value, path, botName, deepseek] of [
+  ['path', '/home/u/DEV/client', '/home/u/DEV/client/w', null, 'path:/home/u/DEV/client'],
+  ['bot', 'PM bot', '/home/u/.orca/bots/pm', 'PM bot', 'bot:PM bot']
+] as const) {
+  test(`${ROUTING} 命中 DeepSeek 規則時不看任何帳號綁定 — ${kind} 規則`, () => {
+    const rules = { paths: kind === 'path' ? [value] : [], bots: kind === 'bot' ? [value] : [] }
+    const r = resolveAccount({ path, botName }, [], maps, rules)
+    assert.deepEqual({ source: r.source, email: r.email, deepseek: r.deepseek }, { source: 'deepseek', email: null, deepseek })
+    assert.equal(describe(r), `DeepSeek 規則（${deepseek}）`)
+  })
+}
+
+test(`${ROUTING} DeepSeek 路徑規則也比對原 repo（含子目錄） — worktree 的 gitRoot 命中`, () => {
+  const r = resolveAccount({ path: '/home/u/orca/ws/fish', gitRoot: '/home/u/DEV/client' }, [], maps, { paths: ['/home/u/DEV/client'], bots: [] })
+  assert.equal(r.source, 'deepseek')
+})
+
+test(`${ROUTING} 解析結果照樣回報已不在 ccswap 的帳號，不偷偷換帳號 — 綁到 ccswap 已沒有的帳號`, () => {
+  const r = resolveAccount({ path: '/home/u/gone' }, [], [...maps, { path: '/home/u/gone', email: 'gone@x' }], noRules)
+  assert.deepEqual({ source: r.source, email: r.email, matchedPath: r.matchedPath }, { source: 'direct', email: 'gone@x', matchedPath: '/home/u/gone' })
+})

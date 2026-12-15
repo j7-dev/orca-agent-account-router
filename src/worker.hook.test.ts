@@ -1,0 +1,305 @@
+// 1-A: the agent.launch.before hook, as it behaves today (characterization of the non-pending Rules in
+// launch/啟動agent前改寫指令.feature and routing/帳號解析優先序.feature). Everything runs on testkit's fake
+// Linux / Windows machine: no ccswap, claude, codex, git or Orca CLI is ever spawned.
+import { afterEach, assert, test } from 'orca/testing'
+import { finish, fireHook, launches, linuxBox, mappingsJson, mountRouter, routerReady, waitFor, winBox, type BoxOptions, type BoxWorkspace, type FakeMachine, type Router, type RouterHost } from './testkit'
+
+let router: Router | undefined
+afterEach(() => router?.close())
+
+const CCSWAP = '/home/u/.local/bin/ccswap'
+const MAPPINGS = '/home/u/.local/share/claude-swap/mappings.json'
+
+/** The feature's Background workspaces. */
+const WORKSPACES: BoxWorkspace[] = [
+  { id: 'w1', path: '/home/u/DEV/client', name: 'client' },
+  { id: 'w2', path: '/home/u/orca/ws/goby', name: 'goby', parent: 'id:bot' },
+  { id: 'bot', path: '/home/u/.orca/bots/pm', name: 'PM bot' }
+]
+const BINDINGS = { '/home/u/DEV/client': 'b@x.com', '/home/u/.orca/bots/pm': 'c@x.com', '/home/u/DEV': 'a@x' }
+const ACCOUNTS = {
+  claude: [{ email: 'b@x.com' }, { email: 'c@x.com' }, { email: 'a@x' }],
+  codex: [{ email: 'codex@x.com' }],
+  agy: [{ email: 'g@x.com' }]
+}
+const STORED = { bindings: { codex: { '/home/u/DEV/client': 'codex@x.com' }, agy: { '/home/u/DEV/client': 'g@x.com' } } }
+
+async function mount(box: BoxOptions = {}, host: RouterHost = {}, make = linuxBox): Promise<Router> {
+  const m: FakeMachine = make({ accounts: ACCOUNTS, claudeBindings: BINDINGS, ...box })
+  router = await mountRouter(m, { known: WORKSPACES, storage: STORED, ...host })
+  await routerReady(router)
+  return router
+}
+
+const launch = (r: Router, agent: string, workspaceId: string | null, command: string, env: Record<string, string> = {}) =>
+  fireHook(r.worker, { agent, workspaceId, workspaceKind: workspaceId ? 'worktree' : null, command, env })
+
+function kept(d: Awaited<ReturnType<typeof fireHook>>['decision']): { command: string; env: Record<string, string> } {
+  assert.equal(d.kind, 'continue')
+  if (d.kind !== 'continue') throw new Error('unreachable')
+  return { command: d.event.command, env: d.event.env as Record<string, string> }
+}
+
+const GROUP = '[launch/啟動agent前改寫指令]'
+const ROUTING = '[routing/帳號解析優先序]'
+
+test(`${GROUP} 不是 ccswap 管理的 agent 照原樣啟動，且不寫啟動紀錄 — opencode`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'opencode', 'w1', 'opencode')
+  assert.equal(kept(decision).command, 'opencode')
+  assert.deepEqual(await launches(r), [])
+  await finish(r)
+})
+
+for (const [agent, provider] of [['claude', 'claude'], ['codex', 'codex']] as const) {
+  test(`${GROUP} 沒有 workspace 時不改寫也不帶環境變數 — ${agent}`, async () => {
+    const r = await mount()
+    const { decision } = await launch(r, agent, null, agent)
+    const out = kept(decision)
+    assert.equal(out.command, agent)
+    assert.equal(out.env.CLAUDE_ROUTER_ACCOUNT, undefined)
+    const [row] = await launches(r, 1)
+    assert.equal(row.provider, provider)
+    assert.equal(row.workspaceId, null)
+    assert.equal(row.email, null)
+    assert.equal(row.source, 'unknown')
+    assert.equal(row.detail, '沒有 workspace：照原樣啟動')
+    await finish(r)
+  })
+}
+
+test(`${GROUP} 在其他主機的 workspace 照原樣啟動 — 配對 Orca 主機上的 bot`, async () => {
+  const r = await mount(
+    {},
+    { workspaces: [{ id: 'rw1', kind: 'folder', name: '行銷 bot', path: '/home/u/.orca/bots/seo', branch: null, hostId: 'runtime:abc' }] }
+  )
+  const { decision } = await launch(r, 'claude', 'rw1', 'claude')
+  const out = kept(decision)
+  assert.equal(out.command, 'claude')
+  assert.equal(out.env.CLAUDE_ROUTER_ACCOUNT, undefined)
+  const [row] = await launches(r, 1)
+  assert.deepEqual(
+    { provider: row.provider, workspaceId: row.workspaceId, name: row.name, email: row.email, source: row.source, detail: row.detail },
+    { provider: 'claude', workspaceId: 'rw1', name: '行銷 bot', email: null, source: 'unknown', detail: '在遠端 Orca 主機：照原樣啟動，帳號由那台的 plugin 決定' }
+  )
+  await finish(r)
+})
+
+test(`${GROUP} topology 都查不到 workspace 路徑時照原樣啟動 — 未知 workspace（現行：只查 topology）`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'claude', 'ghost', 'claude')
+  assert.equal(kept(decision).command, 'claude')
+  const [row] = await launches(r, 1)
+  assert.equal(row.workspaceId, 'ghost')
+  assert.equal(row.email, null)
+  assert.equal(row.source, 'unknown')
+  assert.equal(row.detail, '查不到 workspace：照原樣啟動')
+  await finish(r)
+})
+
+test(`${GROUP} 每次啟動 Claude 前重讀 mappings.json — Orca 外 ccswap map 後下一次啟動就生效`, async () => {
+  const r = await mount()
+  // Before: /home/u/orca/ws/goby has no binding of its own; it inherits the bot's c@x.com.
+  assert.equal(kept((await launch(r, 'claude', 'w2', 'claude')).decision).command, `${CCSWAP} run c@x.com --`)
+  r.machine.files[MAPPINGS] = mappingsJson({ ...BINDINGS, '/home/u/orca/ws/goby': 'b@x.com' })
+  const { decision } = await launch(r, 'claude', 'w2', 'claude')
+  assert.equal(kept(decision).command, `${CCSWAP} run b@x.com --`)
+  await finish(r)
+})
+
+test(`${GROUP} 有綁定帳號且可改寫時以改寫後的指令啟動 — Claude 直接綁定帶三個 CLAUDE_ROUTER 變數`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'claude', 'w1', 'claude --model opus')
+  const out = kept(decision)
+  assert.equal(out.command, `${CCSWAP} run b@x.com -- --model opus`)
+  assert.equal(out.env.CLAUDE_ROUTER_ACCOUNT, 'b@x.com')
+  assert.equal(out.env.CLAUDE_ROUTER_VIA, '直接綁定此目錄')
+  assert.equal(out.env.CLAUDE_ROUTER_INNER, '1')
+  const [row] = await launches(r, 1)
+  assert.deepEqual(
+    { provider: row.provider, workspaceId: row.workspaceId, name: row.name, email: row.email, source: row.source, detail: row.detail },
+    { provider: 'claude', workspaceId: 'w1', name: 'client', email: 'b@x.com', source: 'direct', detail: '直接綁定此目錄' }
+  )
+  await finish(r)
+})
+
+test(`${GROUP} 有綁定帳號且可改寫時以改寫後的指令啟動 — Codex 不帶 CLAUDE_ROUTER 變數`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'codex', 'w1', 'codex --yolo')
+  const out = kept(decision)
+  assert.equal(out.command, `env -u CODEX_HOME ${CCSWAP} codex run codex@x.com -- --yolo`)
+  assert.equal(out.env.CLAUDE_ROUTER_ACCOUNT, undefined)
+  const [row] = await launches(r, 1)
+  assert.deepEqual(
+    { provider: row.provider, workspaceId: row.workspaceId, email: row.email, source: row.source, detail: row.detail },
+    { provider: 'codex', workspaceId: 'w1', email: 'codex@x.com', source: 'direct', detail: '直接綁定此目錄' }
+  )
+  await finish(r)
+})
+
+test(`${GROUP} 有綁定帳號且可改寫時以改寫後的指令啟動 — Antigravity 走 ccswap agy run（支援時）`, async () => {
+  const r = await mount({ runSupport: { agy: true } })
+  const { decision } = await launch(r, 'antigravity', 'w1', 'agy')
+  assert.equal(kept(decision).command, `${CCSWAP} agy run g@x.com --`)
+  const [row] = await launches(r, 1)
+  assert.equal(row.provider, 'agy')
+  assert.equal(row.email, 'g@x.com')
+  await finish(r)
+})
+
+test(`${GROUP} 有綁定帳號且可改寫時以改寫後的指令啟動 — orchestration 派出的 worker 沿用上層 bot 的帳號`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'claude', 'w2', 'claude')
+  assert.equal(kept(decision).command, `${CCSWAP} run c@x.com --`)
+  const [row] = await launches(r, 1)
+  assert.deepEqual(
+    { provider: row.provider, workspaceId: row.workspaceId, email: row.email, source: row.source, detail: row.detail },
+    { provider: 'claude', workspaceId: 'w2', email: 'c@x.com', source: 'inherited', detail: '沿用上層 workspace「PM bot」（/home/u/.orca/bots/pm）' }
+  )
+  await finish(r)
+})
+
+for (const [id, path, source, detail] of [
+  ['d1', '/home/u/DEV/x', 'deepseek', 'DeepSeek 規則（path:/home/u/DEV/x）'],
+  ['n1', '/srv/nowhere', 'default', 'Orca 預設帳號輪替']
+] as const) {
+  test(`${GROUP} 來源是 DeepSeek 或預設時照原樣啟動 — ${source}`, async () => {
+    const r = await mount(
+      { routerScript: 'ok', files: { '/home/u/.config/claude-router/deepseek-paths': '/home/u/DEV/x\n' } },
+      { known: [...WORKSPACES, { id, path, name: 'n' }] }
+    )
+    const { decision } = await launch(r, 'claude', id, 'claude')
+    const out = kept(decision)
+    assert.equal(out.command, 'claude')
+    assert.equal(out.env.CLAUDE_ROUTER_ACCOUNT, undefined)
+    const [row] = await launches(r, 1)
+    assert.deepEqual({ email: row.email, source: row.source, detail: row.detail }, { email: null, source, detail })
+    await finish(r)
+  })
+}
+
+test(`${GROUP} 有綁定帳號但指令格式不認得時不改寫 — Claude 仍帶帳號環境變數但不帶 INNER`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'claude', 'w1', 'FOO=1 claude')
+  const out = kept(decision)
+  assert.equal(out.command, 'FOO=1 claude')
+  assert.equal(out.env.CLAUDE_ROUTER_ACCOUNT, 'b@x.com')
+  assert.equal(out.env.CLAUDE_ROUTER_VIA, '直接綁定此目錄')
+  assert.equal(out.env.CLAUDE_ROUTER_INNER, undefined)
+  const [row] = await launches(r, 1)
+  assert.deepEqual({ email: row.email, source: row.source, detail: row.detail }, { email: 'b@x.com', source: 'direct', detail: '直接綁定此目錄（啟動指令格式不認得，未套用）' })
+  await finish(r)
+})
+
+test(`${GROUP} 有綁定帳號但指令格式不認得時不改寫 — Codex 紀錄不記帳號`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'codex', 'w1', 'FOO=1 codex')
+  assert.equal(kept(decision).command, 'FOO=1 codex')
+  const [row] = await launches(r, 1)
+  assert.deepEqual({ provider: row.provider, email: row.email, source: row.source, detail: row.detail }, { provider: 'codex', email: null, source: 'direct', detail: '直接綁定此目錄（啟動指令格式不認得，未套用）' })
+  await finish(r)
+})
+
+test(`${GROUP} ccswap 不支援該 agent 的 run 時不改寫並註明 — ccswap 不支援 codex run`, async () => {
+  const r = await mount({ runSupport: { codex: false } })
+  const { decision } = await launch(r, 'codex', 'w1', 'codex')
+  assert.equal(kept(decision).command, 'codex')
+  const [row] = await launches(r, 1)
+  assert.deepEqual({ provider: row.provider, email: row.email, source: row.source, detail: row.detail }, { provider: 'codex', email: null, source: 'direct', detail: '直接綁定此目錄（ccswap 無法替此 agent 指定帳號，未套用）' })
+  await finish(r)
+})
+
+test(`${GROUP} 沒有 ccswap 時不改寫並註明 — Claude 綁定仍在 mappings.json`, async () => {
+  const r = await mount({ ccswap: false })
+  const { decision } = await launch(r, 'claude', 'w1', 'claude')
+  const out = kept(decision)
+  assert.equal(out.command, 'claude')
+  // The router script (if any) can still honour the account.
+  assert.equal(out.env.CLAUDE_ROUTER_ACCOUNT, 'b@x.com')
+  const [row] = await launches(r, 1)
+  assert.equal(row.detail, '直接綁定此目錄（ccswap 無法替此 agent 指定帳號，未套用）')
+  await finish(r)
+})
+
+test(`${GROUP} Windows 上改寫用 Windows 引號規則，Codex 不加 env -u — Windows 上的 Codex`, async () => {
+  const r = await mount({ claudeBindings: BINDINGS }, {}, winBox)
+  const { decision } = await launch(r, 'codex', 'w1', 'codex')
+  assert.equal(kept(decision).command, 'C:\\Users\\me\\.local\\bin\\ccswap.exe codex run codex@x.com --')
+  await finish(r)
+})
+
+test(`${GROUP} 啟動紀錄最新在前、最多 50 筆，寫入後通知面板 — 第 51 筆擠掉最舊的`, async () => {
+  const old = Array.from({ length: 50 }, (_, i) => ({ at: i, provider: 'claude', workspaceId: `old${i}`, name: null, email: null, source: 'default', detail: 'x' }))
+  const r = await mount({}, { storage: { ...STORED, launches: old as never } })
+  await launch(r, 'claude', 'w1', 'claude')
+  await waitFor(() => r.worker.posts.some((p) => p.event === 'state.changed'))
+  const list = await launches(r)
+  assert.equal(list.length, 50)
+  assert.equal(list[0].workspaceId, 'w1')
+  assert.equal(list[1].workspaceId, 'old0')
+  assert.equal(list[49].workspaceId, 'old48')
+  await finish(r)
+})
+
+test(`${GROUP} 綁定只影響之後啟動的 agent — 改綁定後新啟動用新帳號`, async () => {
+  const r = await mount()
+  r.machine.script({
+    match: 'ccswap map c@x.com /home/u/DEV/client',
+    respond: () => {
+      r.machine.files[MAPPINGS] = mappingsJson({ ...BINDINGS, '/home/u/DEV/client': 'c@x.com' })
+    }
+  })
+  const first = kept((await launch(r, 'claude', 'w1', 'claude')).decision)
+  assert.equal(first.command, `${CCSWAP} run b@x.com --`)
+  await r.worker.request('bind', { workspaceId: 'w1', provider: 'claude', path: '/home/u/DEV/client', email: 'c@x.com' })
+  // The command already handed out is a plain string: nothing changes it afterwards.
+  assert.equal(first.command, `${CCSWAP} run b@x.com --`)
+  assert.equal(kept((await launch(r, 'claude', 'w1', 'claude')).decision).command, `${CCSWAP} run c@x.com --`)
+  await finish(r)
+})
+
+// ---------------------------------------------------------------- routing/帳號解析優先序 through the hook
+
+const chain = (...paths: string[]): BoxWorkspace[] =>
+  paths.map((path, i) => ({ id: `p${i}`, path, name: `p${i}`, parent: i + 1 < paths.length ? `id:p${i + 1}` : null }))
+
+test(`${ROUTING} DeepSeek 規則只看 workspace 自己，不傳給派出的 worker — bot 本身 DeepSeek、worker 沿用 bot 綁定`, async () => {
+  const r = await mount({
+    routerScript: 'ok',
+    files: { '/home/u/.config/claude-router/deepseek-bots': 'PM bot\n', '/home/u/.orca/bots/pm/bot.json': JSON.stringify({ name: 'PM bot' }) }
+  })
+  const worker = await launch(r, 'claude', 'w2', 'claude')
+  assert.equal(kept(worker.decision).command, `${CCSWAP} run c@x.com --`)
+  const bot = await launch(r, 'claude', 'bot', 'claude')
+  assert.equal(kept(bot.decision).command, 'claude')
+  const [botRow, workerRow] = await launches(r, 2)
+  assert.equal(botRow.source, 'deepseek')
+  assert.equal(workerRow.source, 'inherited')
+  assert.equal(workerRow.email, 'c@x.com')
+  await finish(r)
+})
+
+test(`${ROUTING} 自己沒有綁定時沿用最近有綁定的上層，最多往上看 3 層 — 第 3 層有綁定會沿用、第 4 層不會`, async () => {
+  const r = await mount({}, { known: chain('/z', '/a', '/b', '/c', '/home/u/DEV') })
+  const { decision } = await launch(r, 'claude', 'p0', 'claude')
+  assert.equal(kept(decision).command, 'claude')
+  const [row] = await launches(r, 1)
+  assert.deepEqual({ source: row.source, email: row.email }, { source: 'default', email: null })
+  await r.close()
+
+  const r2 = await mount({}, { known: chain('/z', '/a', '/b', '/home/u/DEV') })
+  const { decision: d2 } = await launch(r2, 'claude', 'p0', 'claude')
+  assert.equal(kept(d2).command, `${CCSWAP} run a@x --`)
+  const [row2] = await launches(r2, 1)
+  assert.equal(row2.source, 'inherited')
+  await finish(r2)
+})
+
+test(`${ROUTING} 綁定與上層沿用都只看同一種 agent 的綁定 — 上層只綁了 Claude 時 Codex worker 用預設`, async () => {
+  const r = await mount()
+  const { decision } = await launch(r, 'codex', 'w2', 'codex')
+  assert.equal(kept(decision).command, 'codex')
+  const [row] = await launches(r, 1)
+  assert.deepEqual({ provider: row.provider, source: row.source, email: row.email }, { provider: 'codex', source: 'default', email: null })
+  await finish(r)
+})

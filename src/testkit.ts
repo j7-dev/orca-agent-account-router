@@ -10,6 +10,7 @@ import type { PluginHooks } from 'orca/worker'
 import { posix, win32 } from 'node:path'
 import activate, { deactivate } from './worker'
 import type { Provider } from './providers'
+import type { LaunchRow } from './protocol'
 import { useMachine, type ChildLike, type Machine, type MachineTimers, type SpawnOptions } from './system'
 import type { Node, Snapshot } from './topology'
 
@@ -620,4 +621,31 @@ export function deferred<T>(): Deferred<T> {
     reject = rej
   })
   return { promise, resolve, reject }
+}
+
+// ---------------------------------------------------------------- helpers for the characterization tests
+
+/** Waits until the worker's start-up background work (ccswap list / run support / scans) is done. */
+export async function routerReady(r: Router): Promise<void> {
+  await settle(r.machine)
+  await tick(20)
+  await settle(r.machine)
+}
+
+/** The launch records the hook wrote (newest first). The hook writes them without being awaited:
+ *  with `atLeast` this waits for that many. */
+export async function launches(r: Router, atLeast = 0): Promise<LaunchRow[]> {
+  const read = () => {
+    const v = r.host.data().storage.launches
+    return Array.isArray(v) ? (v as unknown as LaunchRow[]) : []
+  }
+  if (atLeast) await waitFor(() => read().length >= atLeast)
+  return read()
+}
+
+/** Closes the router, then checks nothing unscripted ran and the host refused nothing. */
+export async function finish(r: Router): Promise<void> {
+  await r.close()
+  assert.deepEqual(r.machine.unexpected, [])
+  assert.deepEqual(r.worker.refusals, [])
 }
