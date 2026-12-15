@@ -101,7 +101,9 @@ export class Topology {
   }
 
   forget(workspaceId: string): void {
+    // By id, not by object: after `load` the selector key and the id key hold separate copies.
     const node = this.get(workspaceId)
-    for (const [key, n] of this.nodes) if (n === node) this.nodes.delete(key)
+    if (!node) return
+    for (const [key, n] of this.nodes) if (n.id === node.id) this.nodes.delete(key)
   }
 }

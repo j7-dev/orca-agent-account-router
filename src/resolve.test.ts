@@ -104,3 +104,15 @@ test('a lower-cased ccswap mapping on Windows still binds the bot folder', async
   assert.equal(r.source, 'direct')
   assert.equal(r.email, 'a@x.com')
 })
+
+test('forgetting a workspace loaded from storage drops both of its keys', async () => {
+  const { Topology } = await import('./topology')
+  const t = new Topology(async () => null)
+  const node = { id: 'w5', path: '/p', name: null, parent: null, gitRoot: null, at: 1 }
+  // As storage gives them back: two separate copies under the selector and the id.
+  t.load({ 'id:w5': { ...node }, w5: { ...node }, w6: { ...node, id: 'w6', path: '/q' } })
+  t.forget('w5')
+  assert.equal(t.get('w5'), undefined)
+  assert.equal(t.get('id:w5'), undefined)
+  assert.ok(t.get('w6'))
+})

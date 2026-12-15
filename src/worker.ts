@@ -407,7 +407,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   orca.panels.handle('setup.install', async ({ workspaceId }) => {
-    void setup.install()
+    void setup.install().catch((err: unknown) => orca.log(`setup: ${err instanceof Error ? err.message : String(err)}`))
     return state(workspaceId)
   })
 
@@ -429,7 +429,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   orca.panels.handle('account.importAgy', async ({ workspaceId }) => {
-    void setup.importAgy()
+    void setup.importAgy().catch((err: unknown) => orca.log(`setup: ${err instanceof Error ? err.message : String(err)}`))
     return state(workspaceId)
   })
 

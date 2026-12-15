@@ -34,7 +34,7 @@ Feature: 偵測本機環境
 
     Example: macOS 先找 app bundle 的 Resources/bin
       When 在平台 "darwin"、Orca 執行檔為 "/Applications/Orca.app/Contents/MacOS/Orca"、HOME 為 "/u" 時列出 Orca CLI 候選
-      Then 第一個候選應為 "/Applications/Orca.app/Contents/MacOS/../Resources/bin/orca"
+      Then 第一個候選應為 "/Applications/Orca.app/Contents/Resources/bin/orca"
 
     Example: Linux 環境變數優先，其次執行中 AppImage 的 orca-ide
       When 在平台 "linux"、Orca 執行檔為 "/tmp/.mount_OrcaX/orca-ide"、ORCA_CLI_COMMAND 為 "/x/orca-ide" 時列出 Orca CLI 候選

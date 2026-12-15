@@ -28,8 +28,8 @@ Feature: 帳號解析優先序
         | path                 |
         | /home/u/DEV/client/w |
       Then 解析結果應為：
-        | source | email   | matchedPath        |
-        | direct | codex@x | /home/u/DEV/client |
+        | source   | email   | matchedPath        |
+        | ancestor | codex@x | /home/u/DEV/client |
 
   Rule: 後置（回應）- 偵測到路由器腳本時 DeepSeek 規則最優先：路徑規則比對 workspace 路徑或其原 repo（含子目錄），bot 規則比對 bot 名稱
     # 裁決 Q3：「偵測到路由器腳本」= 路由器腳本狀態為 ok 或 outdated（~/.local/bin/claude 含 claude-account-router 標記）。

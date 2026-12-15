@@ -92,7 +92,8 @@ Feature: 查看帳號路由狀態
 
   Rule: 後置（回應）- 本機已知的 workspace：回傳路徑、原 repo，以及每種 agent 的目前帳號、來源種類、比對到的綁定與來源說明（最多花 4 秒查上下層）
 
-    Example: worker 沿用上層 bot 的 Claude 帳號、專案綁定的 Codex 帳號
+    Example: worker 所在資料夾的 Claude 綁定優先於上層 bot、專案綁定的 Codex 帳號
+      # 原 repo /home/me/DEV/site 在 Background 的 Claude 綁定 /home/me/DEV 底下，自己的綁定優先於沿用上層。
       Given Orca 已知以下 workspace：
         | workspaceId | path                        | gitRoot           | name | parent | hostId |
         | w9          | /home/me/orca/ws/site/goby  | /home/me/DEV/site | goby | id:ui  | local  |
@@ -105,7 +106,7 @@ Feature: 查看帳號路由狀態
         | w9          | goby | /home/me/orca/ws/site/goby | /home/me/DEV/site |
       And 回傳的各 agent 目前帳號應為：
         | provider | source    | email              | matchedPath            | detail                                              |
-        | claude   | inherited | team@example.com   | /home/me/.orca/bots/ui | 沿用上層 workspace「UI 主管」（/home/me/.orca/bots/ui） |
+        | claude   | ancestor  | me@example.com     | /home/me/DEV           | 所在資料夾綁定（/home/me/DEV，含子目錄）            |
         | codex    | project   | client@example.com | /home/me/DEV/site      | 專案綁定（原 repo /home/me/DEV/site）               |
         | agy      | default   |                    |                        | Orca 預設帳號輪替                                   |
 
