@@ -27,6 +27,17 @@ export interface WorkspaceRow {
   gitRoot: string | null
 }
 
+/** The focused workspace when it lives on another machine (SSH host or paired Orca server). */
+export interface RemoteRow {
+  workspaceId: string
+  name: string | null
+  path: string
+  /** As Orca names it: `ssh:…`, `runtime:…`. */
+  hostId: string
+  hostLabel: string
+  kind: 'ssh' | 'runtime' | 'other'
+}
+
 export interface BindingRow {
   path: string
   email: string
@@ -111,6 +122,8 @@ export interface RouterState {
   workspace: WorkspaceRow | null
   /** Shown when the focused workspace is not known yet (or none is focused). */
   workspaceNote: string | null
+  /** Set when the focused workspace is on another host: its bindings live there, not here. */
+  remote: RemoteRow | null
   bots: BotRow[]
   projects: ProjectRow[]
   launches: LaunchRow[]

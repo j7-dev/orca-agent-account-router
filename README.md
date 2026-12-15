@@ -51,6 +51,13 @@ Requirements: Orca 1.4.248 or later on macOS, Linux or Windows, and Claude Code 
 - **Accounts**: add an account (opens the sign-in page in your browser), or re-login one whose session expired.
 - Bindings apply to agents started **after** the change. Agents that are already running keep their account.
 
+### Remote workspaces (SSH hosts, paired Orca servers)
+
+The plugin reads the bots, ccswap mappings and DeepSeek rules of the machine it runs on. A workspace
+on another host is routed by the plugin installed **on that host**, so install and approve it there
+too. When the focused workspace is remote, the panel says so (instead of showing it as unbound),
+the status bar reads "帳號：由遠端決定", and launches there are left untouched.
+
 ## Privacy and what runs on your machine
 
 - No telemetry. The plugin sends nothing anywhere itself.

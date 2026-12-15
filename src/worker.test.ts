@@ -52,3 +52,31 @@ test('the panel requests answer, and bad input is refused', async () => {
   )
   await worker.deactivate()
 })
+
+test('a workspace on another host: launch untouched, panel says to install the plugin there', async () => {
+  const worker = await mountWorker(main, {
+    host: mockHost({
+      results: {
+        'workspace.list': {
+          workspaces: [{ id: 'rw1', kind: 'folder', name: '甄簡單行銷', path: '/home/j7/.orca/bots/seo', branch: null, hostId: 'runtime:abc' }],
+          truncated: false
+        },
+        'workspace.readContext': null,
+        'statusBar.update': { ok: true }
+      }
+    })
+  })
+  const launch = await worker.hooks.fire('agent.launch.before', {
+    agent: 'claude', workspaceId: 'rw1', workspaceKind: 'folder', command: 'claude', env: {}
+  })
+  assert.equal(launch.kind, 'continue')
+  if (launch.kind === 'continue') {
+    assert.equal(launch.event.command, 'claude')
+    assert.equal(launch.event.env.CLAUDE_ROUTER_ACCOUNT, undefined)
+  }
+  const s = await worker.request('state.get', { workspaceId: 'rw1' })
+  assert.equal(s.workspace, null)
+  assert.equal(s.remote?.hostId, 'runtime:abc')
+  assert.match(s.workspaceNote ?? '', /也安裝並核准 Agent Account Router/)
+  await worker.deactivate()
+})

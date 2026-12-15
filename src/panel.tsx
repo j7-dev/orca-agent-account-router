@@ -243,6 +243,24 @@ function Health(props: { s: RouterState }) {
 
 function Overview(props: { s: RouterState }) {
   const w = props.s.workspace
+  const r = props.s.remote
+  if (r) {
+    return (
+      <Callout tone="warning" title={`這個 workspace 在${r.hostLabel}上`}>
+        <Stack gap="xs">
+          <Text size="sm">{props.s.workspaceNote ?? ''}</Text>
+          <KeyValue
+            items={[
+              ...(r.name ? [{ label: 'workspace', value: r.name }] : []),
+              { label: '路徑', value: r.path, code: true },
+              { label: '主機', value: r.hostId, code: true }
+            ]}
+          />
+          <Text muted size="xs">下方 Bots、專案與其他目錄列的是本機的設定，不適用於這個 workspace。</Text>
+        </Stack>
+      </Callout>
+    )
+  }
   if (!w) {
     return (
       <Card title="目前 workspace">

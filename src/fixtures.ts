@@ -58,6 +58,7 @@ export const sample: RouterState = {
     gitRoot: '/home/me/DEV/site'
   },
   workspaceNote: null,
+  remote: null,
   bots: [
     { slug: 'ui', name: 'UI 主管', path: '/home/me/.orca/bots/ui', deepseek: false },
     { slug: 'any', name: '啥都能做', path: '/home/me/.orca/bots/any', deepseek: true }
@@ -121,4 +122,21 @@ export const signingIn: RouterState = {
       endedAt: null
     }
   }
+}
+
+/** The focused workspace is on a paired Orca server: its bindings live there. */
+export const onRemote: RouterState = {
+  ...sample,
+  workspace: null,
+  workspaceNote:
+    '這個 workspace 在遠端 Orca 主機上，它的 bot、目錄綁定與 ccswap 帳號都在那台機器，本機這份 plugin 讀不到，所以這裡不顯示綁定。請在遠端 Orca 主機的 Orca 也安裝並核准 Agent Account Router，再到那台的「Agent 帳號」面板查看或設定。',
+  remote: {
+    workspaceId: 'runtime-ws-1',
+    name: '甄簡單行銷',
+    path: '/home/me/.orca/bots/seo',
+    hostId: 'runtime:abc123',
+    hostLabel: '遠端 Orca 主機',
+    kind: 'runtime'
+  },
+  providers: sample.providers.map((p) => ({ ...p, current: null }))
 }

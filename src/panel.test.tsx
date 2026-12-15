@@ -1,6 +1,6 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
-import { sample } from './fixtures'
+import { onRemote, sample } from './fixtures'
 
 test('shows each agent for the focused workspace, and pickers bind through the worker', async () => {
   const calls: unknown[] = []
@@ -23,5 +23,15 @@ test('shows each agent for the focused workspace, and pickers bind through the w
   ])
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('a workspace on another host asks to install the plugin there instead of showing "unbound"', async () => {
+  const host = mockHost({ results: { 'workspace.readContext': null }, requests: { 'state.get': () => onRemote } })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: /這個 workspace 在遠端 Orca 主機上/ }))
+  assert.ok(view.find({ text: /也安裝並核准 Agent Account Router/ }))
+  assert.equal(view.find({ text: /此目錄的 Claude Code 帳號/ }), null)
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

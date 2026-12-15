@@ -9,7 +9,8 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { JsonValue } from 'orca/host'
 import './protocol'
-import type { AccountRow, BotRow, CurrentRow, LaunchRow, ProjectRow, ProviderState, RouterState, WorkspaceRow } from './protocol'
+import type { AccountRow, BotRow, CurrentRow, LaunchRow, ProjectRow, ProviderState, RemoteRow, RouterState, WorkspaceRow } from './protocol'
+import { UNKNOWN_WORKSPACE_NOTE, findRemote, remoteAdvice, remoteHosts } from './remote'
 import { wrapCommand } from './command'
 import { Bindings } from './bindings'
 import { PROVIDERS, isProvider, providerForAgent, providerLabel, type Provider } from './providers'
@@ -90,6 +91,27 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
     lastJobStatus = status
   })
+
+  // ------------------------------------------------------------------ workspaces on other hosts
+  let remotes: RemoteRow[] = []
+  let remotesAt = 0
+
+  /** Re-reads which workspaces are on another host (at most every `maxAgeMs`). */
+  async function refreshRemotes(maxAgeMs: number): Promise<void> {
+    if (Date.now() - remotesAt < maxAgeMs || !orca.host.has('workspace.list')) return
+    try {
+      const res = await orca.host.call('workspace.list', {})
+      remotes = remoteHosts(res.workspaces)
+      remotesAt = Date.now()
+    } catch {
+      // Keep what was known.
+    }
+  }
+
+  async function remoteOf(workspaceId: string, maxAgeMs: number): Promise<RemoteRow | null> {
+    if (!findRemote(remotes, workspaceId)) await refreshRemotes(maxAgeMs)
+    return findRemote(remotes, workspaceId)
+  }
 
   const resolveFor = (provider: Provider, workspaceId: string): { res: Resolution; ws: WorkspaceRow } | null => {
     const { self, parents } = topology.places(workspaceId, cache.bots)
@@ -175,6 +197,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   async function updateStatusBar(): Promise<void> {
     const id = cache.focused
+    const remote = id ? await remoteOf(id, 5_000) : null
+    if (remote) {
+      await orca.host
+        .call('statusBar.update', { id: STATUS_ID, text: '帳號：由遠端決定', tone: 'warning', tooltip: remoteAdvice(remote) })
+        .catch(() => {})
+      return
+    }
     if (id) await topology.ensureChain(id, 3000)
     const parts: string[] = []
     const tips: string[] = []
@@ -217,10 +246,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await reloadLocal()
     let workspace: WorkspaceRow | null = null
     let workspaceNote: string | null = null
-    if (workspaceId) {
+    const remote = workspaceId ? await remoteOf(workspaceId, 0) : null
+    if (remote) {
+      workspaceNote = remoteAdvice(remote)
+    } else if (workspaceId) {
       await topology.ensureChain(workspaceId, 4000)
       workspace = resolveFor('claude', workspaceId)?.ws ?? null
-      if (!workspace) workspaceNote = '還查不到這個 workspace 的路徑（Orca CLI 沒回應？）'
+      if (!workspace) workspaceNote = UNKNOWN_WORKSPACE_NOTE
     } else {
       workspaceNote = '目前沒有聚焦的 workspace'
     }
@@ -263,6 +295,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       providers,
       workspace,
       workspaceNote,
+      remote,
       bots,
       projects,
       launches: Array.isArray(stored) ? (stored as unknown as LaunchRow[]) : [],
@@ -306,6 +339,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const id = event.workspaceId
     if (!id) {
       void appendLaunch({ at: Date.now(), provider, workspaceId: null, name: null, email: null, source: 'unknown', detail: '沒有 workspace：照原樣啟動' }).catch(() => {})
+      return
+    }
+    // A workspace on another host: this machine's bindings and ccswap path mean nothing there.
+    const remote = await remoteOf(id, 30_000)
+    if (remote) {
+      void appendLaunch({ at: Date.now(), provider, workspaceId: id, name: remote.name, email: null, source: 'unknown', detail: `在${remote.hostLabel}：照原樣啟動，帳號由那台的 plugin 決定` }).catch(() => {})
       return
     }
     // Re-reading mappings.json keeps a binding made outside Orca (`ccswap map`) in effect at once.
