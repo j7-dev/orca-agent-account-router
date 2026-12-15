@@ -1,57 +1,66 @@
-# Agent Account Router（Orca plugin）
+# Agent Account Router
 
-讓不同的**專案 / 目錄 / Orca bot** 使用不同的 **Claude Code / Codex / Antigravity** 帳號（每種 agent 各自綁定），Orca 派發出去的 worker 也沿用派它的上層的帳號。帳號由 [ccswap](https://github.com/errhythm/ccswap) 管理，plugin 會自己安裝與設定。
+[English](README.md) · **繁體中文**
 
-## 第一次使用（全自動）
+一個 [Orca](https://github.com/stablyai/orca) plugin：讓每個**專案、目錄、Orca bot** 使用各自的 **Claude Code** 或 **Codex** 帳號。Orca 派發出去的 worker（orchestration、automation、子 worktree）會沿用派它的上層 workspace 的帳號。
 
-不用先裝任何東西，也不用開終端機：
+帳號由第三方多帳號工具 [ccswap](https://github.com/errhythm/ccswap) 管理，plugin 會自動安裝並設定好。
 
-1. 啟用 plugin 後，worker 會自動檢查 ccswap；沒有就自動安裝（有 uv 用 `uv tool install ccswap`，否則有 pipx 用 pipx，兩者都沒有就先用 uv 官方安裝程式裝 uv）。第一次會一併下載 Python 3.12+，不必自己裝。
-2. 自動把這台電腦目前登入 Claude Code 的帳號加進 ccswap（`ccswap add`）。
-3. 要加其他帳號：panel「帳號」分頁按「新增 Claude 帳號」→ 瀏覽器開登入頁 → 登入完成就加好了。登入在暫時的設定資料夾裡進行，不會改掉這台電腦預設登入的帳號。
-4. 帳號過期：同一頁按「重新登入」（`ccswap relogin`）。
+<img src="docs/panel.png" alt="Agent Account Router 面板：目前 workspace 的 Claude Code 與 Codex 帳號，以及綁定選單" width="354">
 
-自動安裝失敗時每天最多再自動試一次；panel 的「自動安裝並設定」按鈕可隨時手動重試，詳細紀錄會顯示在 panel 裡。
+## 功能
 
-## 運作方式
+- **把帳號綁到目錄、專案或 bot**，每種 agent 各自綁定。綁專案時，它所有的 worktree 都一起生效；綁 bot 時，它派出去的東西都生效。
+- **改寫 agent 的啟動指令**。Orca 在任何地方啟動 agent 前（新分頁、建立 workspace、CLI、automation、orchestration），plugin 會先算出該用的帳號，再改成透過 ccswap 啟動：
 
-| 層 | 做什麼 |
-| --- | --- |
-| 綁定資料 | ccswap 的目錄對應（`ccswap map` / `ccswap unmap`）。綁 bot = 綁 `~/.orca/bots/<slug>`；綁專案 = 綁原 repo 路徑（所有 worktree 一起生效）。 |
-| Hook（`agent.launch.before`） | Orca 啟動任何 Claude agent 前（新分頁、建立 workspace、CLI、automation、orchestration 派發）算出帳號，把啟動指令改成 `ccswap run <帳號> -- …`。Orca「Claude command」設成 `ccswap run -- …` 的也會補上帳號。看不懂的自訂指令不改。 |
-| 環境變數 | 另外帶 `CLAUDE_ROUTER_ACCOUNT`、`CLAUDE_ROUTER_VIA`，給（選用的）`~/.local/bin/claude` 路由器腳本用。沒有路由器也能運作。 |
+  | Agent | Orca 原本啟動 | plugin 改成 |
+  | --- | --- | --- |
+  | Claude Code | `claude --model opus` | `ccswap run work@example.com -- --model opus` |
+  | Codex | `codex --yolo` | `env -u CODEX_HOME ccswap codex run work@example.com -- --yolo` |
 
-優先順序：DeepSeek 規則（`~/.config/claude-router/deepseek-*`，有才算）> 目錄 / 專案綁定（最長前綴）> 沿用派出它的上層 workspace（最多 3 層）> Orca 預設帳號。
+  Orca 的 agent 指令若設成 `ccswap run -- …`，plugin 會補上帳號；看不懂的自訂指令維持原樣。
+- **讓你看得到帳號從哪來**：panel（每種 agent 各一頁）、狀態列，以及最近的啟動紀錄都會顯示。
+- **自動設定**。沒有 ccswap 就自動安裝：先用 `uv tool install ccswap`，沒有 uv 就用 `pipx install ccswap`，兩者都沒有就先用 uv 官方安裝程式裝 uv。接著把這台電腦已登入的 Claude Code、Codex 帳號加進 ccswap。要加其他帳號可以在 panel 登入；登入在暫時的設定資料夾裡進行，不會改掉電腦目前的預設登入。
 
-上下層關係用 `orca worktree show --json` 的 `parent.selector` 查，查過的存在 plugin storage，hook 不必每次問 Orca。
+### 用哪個帳號
 
-## 支援的 agent
+1. 目錄或專案綁定：路徑最長的那筆勝出。Orca worktree 也會比對它的原 repo。
+2. 沒有的話，用派出它的上層 workspace 的綁定（最多往上 3 層）。
+3. 都沒有就用預設登入，不做任何改動。
 
-| Agent | Orca agent id | 依目錄綁定 | 綁定存在哪 | 啟動時改寫成 |
-| --- | --- | --- | --- | --- |
-| Claude Code | `claude` | ✅ | ccswap `mappings.json`（`ccswap map`，終端機的 `ccswap run` 也看得到） | `ccswap run <帳號> -- …` |
-| Codex | `codex` | ✅ | plugin storage（ccswap 沒有 Codex 的 map） | `env -u CODEX_HOME ccswap codex run <帳號> -- …` |
-| Antigravity | `antigravity` | ❌（只顯示帳號） | — | 不改寫 |
+### 支援的 agent
 
-- Codex：Orca 自己的 Codex 帳號功能會設 `CODEX_HOME`，而 `ccswap codex run` 拒絕繼承的 `CODEX_HOME`，所以前面加 `env -u CODEX_HOME`。只對 Orca 啟動的 Codex 生效（終端機手打 `codex` 不經過 plugin）。
-- 新增 Codex 帳號：panel → Codex → 帳號 →「新增 Codex 帳號」，在暫時的 `CODEX_HOME` 跑 `codex login`（檔案憑證），再 `ccswap codex add`；不影響 `~/.codex` 目前的登入。若 ccswap 還沒有任何 Codex 帳號，plugin 會自動匯入目前的 Codex 登入。
-- Antigravity：ccswap 只有全機切換（`ccswap agy switch`，Linux 上還被擋），沒有單一程序用指定帳號的 `agy run`，無法依目錄綁定。panel 會顯示原因；哪天 ccswap 加了 `agy run`，plugin 會自動偵測並啟用。
-- DeepSeek 規則只作用於 Claude Code。
+| Agent | 依目錄綁定 | 綁定存在哪 |
+| --- | --- | --- |
+| Claude Code | ✅ | ccswap 自己的目錄對應（`ccswap map`），終端機裡的 `ccswap run` 也看得到 |
+| Codex | ✅ | plugin 的 storage（ccswap 沒有 Codex 的目錄對應） |
+| Antigravity | ❌ 只列出帳號 | ccswap 只能切換全機共用的 Antigravity 登入，沒有只對單一程序生效的 run。ccswap 若之後加上，plugin 會自動啟用 |
 
-## Panel
+## 安裝
 
-- 第一次使用：設定步驟與進度（安裝、登入、加入帳號）。
-- 目前 workspace：生效帳號與來源；可綁定此目錄、綁定整個專案、解除。
-- 分頁：Bots、專案、其他目錄（可新增任意路徑）、啟動紀錄（最近 50 次）、帳號（新增帳號、重新登入）。
-- 狀態列顯示目前 workspace 用哪個帳號。
+1. 在 Orca 打開 **Settings → Plugins**，找到 **Agent Account Router** 並安裝。
+2. 核准它要求的權限。它以 trusted worker 身分執行，因為要啟動 ccswap。它要求兩項權限：`workspace:read`（知道 agent 在哪個 workspace 啟動）和 `storage:own`。
+3. 打開 **Agent 帳號** panel。第一次使用會顯示設定步驟卡片，全部自動進行。
 
-## 注意
+需求：Orca 1.4.248 以上、macOS 或 Linux、Claude Code 和／或 Codex CLI。不處理 SSH 主機上的 workspace。
 
-- 綁定只影響「之後」啟動的 Claude；已經在跑的不會換帳號。
-- 同一個終端機裡 Claude 再開的 Claude（subagent、`claude -p`）沿用同一個帳號。
-- DeepSeek 規則只看 workspace 自己，不往下傳給它派出的 worker。
-- 只在本機（非 SSH）workspace 上判斷。
-- 測試時（`orca plugin test`）不會自動安裝或改動 ccswap。
+## 使用
+
+- **Panel → agent 分頁（Claude Code / Codex）**：顯示目前 workspace 用的帳號和原因；可以綁定這個目錄或整個專案。
+- **Bots／專案／其他目錄**：每列一個選單，選「未綁定」就是解除。「其他目錄」可以填任意絕對路徑。
+- **帳號**：新增帳號（瀏覽器會開登入頁），或替過期的帳號重新登入。
+- 綁定只影響**之後**啟動的 agent；已經在跑的不會換帳號。
+
+## 隱私與會在你電腦上執行的東西
+
+- 沒有任何追蹤或遙測，plugin 自己不會把資料送到任何地方。
+- 會執行本機指令：`ccswap`、`claude auth …`、`codex login`，以及 Orca CLI 的 `orca worktree show`（用來查哪個 workspace 派出了哪個）。
+- 第一次安裝會從 PyPI 下載 ccswap，需要時也會從 astral.sh 下載 uv。
+- 登入時，瀏覽器打開的是各家自己的登入頁（claude.ai、auth.openai.com）。
+
+## 選用：`claude` 路由器腳本
+
+啟動時也會帶上 `CLAUDE_ROUTER_ACCOUNT`、`CLAUDE_ROUTER_VIA` 兩個環境變數，裝成 `claude` 的包裝腳本可以照著用。若腳本會讀 `~/.config/claude-router/deepseek-{paths,bots}` 的 DeepSeek 規則，panel 也會一起顯示。兩者都不是必要的。
 
 ## 開發
 
@@ -61,3 +70,9 @@ orca plugin check . --json
 orca plugin validate . --json
 npx -p typescript@5 tsc -p . --noEmit
 ```
+
+測試不會安裝或改動 ccswap。
+
+## 授權
+
+MIT。與 Anthropic、OpenAI、Google 及 ccswap 作者無關。

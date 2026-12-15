@@ -4,7 +4,10 @@
   "id": "claude-account-router",
   "name": "Agent Account Router",
   "version": "0.2.0",
-  "description": "Pick which ccswap account (Claude Code, Codex, Antigravity) each project, folder and Orca bot uses. Workers dispatched from them use the same accounts.",
+  "description": "Use a different Claude Code or Codex account per project, folder and Orca bot (via ccswap). Workers Orca dispatches keep the account of the workspace that sent them.",
+  "license": "MIT",
+  "repository": "https://github.com/j7-dev/orca-agent-account-router",
+  "homepage": "https://github.com/j7-dev/orca-agent-account-router#readme",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -22,19 +25,36 @@
       }
     ],
     "hooks": [
-      { "event": "agent.launch.before" }
+      {
+        "event": "agent.launch.before"
+      }
     ],
     "events": [
-      { "on": "workspace.created" },
-      { "on": "workspace.removed" },
-      { "on": "workspace.changed" }
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      },
+      {
+        "on": "workspace.changed"
+      }
     ],
     "statusBarItems": [
-      { "id": "account", "text": "帳號：—", "icon": "agent", "tooltip": "Agent 帳號路由" }
+      {
+        "id": "account",
+        "text": "帳號：—",
+        "icon": "agent",
+        "tooltip": "Agent 帳號路由"
+      }
     ]
   },
   "capabilities": [
-    { "kind": "workspace:read" },
-    { "kind": "storage:own" }
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "storage:own"
+    }
   ]
 }
