@@ -317,6 +317,7 @@ export interface RouterHealth {
   detail: string
 }
 
+// The router script's own name (not this plugin's id).
 const ROUTER_MARK = 'claude-account-router'
 const ENV_MARK = 'CLAUDE_ROUTER_ACCOUNT'
 

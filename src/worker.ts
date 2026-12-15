@@ -134,7 +134,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   async function autoSetup(): Promise<void> {
     // Never under `orca plugin test` (node:test sets NODE_TEST_CONTEXT): tests must not
     // install anything or change ccswap.
-    if (setup.busy || process.env.NODE_TEST_CONTEXT || process.env.CLAUDE_ACCOUNT_ROUTER_NO_AUTOSETUP) return
+    if (setup.busy || process.env.NODE_TEST_CONTEXT || process.env.AGENT_ACCOUNT_ROUTER_NO_AUTOSETUP || process.env.CLAUDE_ACCOUNT_ROUTER_NO_AUTOSETUP) return
     if (!findCcswap()) {
       const last = await orca.storage.get(AUTO_INSTALL_KEY).catch(() => null)
       if (typeof last === 'number' && Date.now() - last < DAY_MS) return

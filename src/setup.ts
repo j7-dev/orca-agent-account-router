@@ -206,7 +206,7 @@ export class Setup {
     if (!ccswap) throw Object.assign(new Error('請先安裝 ccswap'), { code: 'unavailable' })
     if (!claude) throw Object.assign(new Error('找不到 Claude Code（claude）'), { code: 'unavailable' })
     const job = this.start('add', '新增 Claude 帳號')
-    const profile = await mkdtemp(join(tmpdir(), 'claude-account-router-'))
+    const profile = await mkdtemp(join(tmpdir(), 'agent-account-router-'))
     job.cleanup = () => rm(profile, { recursive: true, force: true })
     const env = { CLAUDE_CONFIG_DIR: profile }
     const args = ['auth', 'login', ...(email ? ['--email', email] : [])]
