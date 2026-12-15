@@ -49,12 +49,12 @@ flowchart TD
     %% [DECISION:3a] 解析結果
     D3a{"解析來源"}
 
-    %% 裁決 Q3【待實作】：偵測不到路由器腳本時忽略 DeepSeek 規則，往下解析綁定；只有路由器腳本存在時才會得到 DeepSeek 來源。
-    %% 裁決 Q5【待實作】：綁定帳號已不在 ccswap 或需要重新登入時仍照綁定改寫（啟動會失敗），啟動紀錄加警告。
+    %% 裁決 Q3（v0.4.0 實作）：偵測不到路由器腳本時忽略 DeepSeek 規則，往下解析綁定；只有路由器腳本存在時才會得到 DeepSeek 來源。
+    %% 裁決 Q5（v0.4.0 實作）：綁定帳號已不在 ccswap 或需要重新登入時仍照綁定改寫（啟動會失敗），啟動紀錄加警告。
     %% [BRANCH:3a:DeepSeek或預設] @Orca {features/launch/啟動agent前改寫指令.feature}
     B3a_none["照原樣啟動＋紀錄來源"]
 
-    %% 裁決 Q8【待實作】：run 支援度存進 storage，啟用時先沿用上次結果。裁決 Q9【待實作】：Windows 由 hook 從 env 移除 CODEX_HOME。
+    %% 裁決 Q8（v0.4.0 實作）：run 支援度存進 storage，啟用時先沿用上次結果。裁決 Q9（v0.4.0 實作）：Windows 由 hook 從 env 移除 CODEX_HOME。
     %% [DECISION:3b] 有 ccswap、ccswap 支援此 provider 的 run、指令格式認得？
     D3b{"可改寫？"}
 

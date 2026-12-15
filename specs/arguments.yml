@@ -34,7 +34,7 @@ PLUGIN_CHECK_FILE: ${PLUGIN_SRC_DIR}/panel.check.ts
 # 規格中的 Example 對應到：純函式 → src/<module>.test.ts；worker 行為 → src/worker.test.ts（mountWorker + mockHost）；
 # panel 行為 → src/panel.test.tsx（mount + mockHost）；panel 畫面情境 → src/panel.check.ts。
 # 標籤慣例：
-#   @pending       = 待實作的新行為（老大 2026-12-15 裁決 Q1–Q19 後確定，現行程式尚未做到）。
+#   @pending       = 待實作的新行為（老大 2026-12-15 裁決 Q1–Q19 後確定，現行程式尚未做到）。v0.4.0 已全部實作。
 #                    標在 Rule 上；跑既有回歸測試時先排除，TDD 時逐條拿掉標籤當 Red。
 #   @rule-library  = 多個觸發點共用的純函式規則（不是獨立觸發點）。
 PENDING_TAG: "@pending"

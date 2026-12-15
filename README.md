@@ -18,15 +18,19 @@ Accounts are managed by [ccswap](https://github.com/errhythm/ccswap), a third-pa
   | Claude Code | `claude --model opus` | `ccswap run work@example.com -- --model opus` |
   | Codex | `codex --yolo` | `env -u CODEX_HOME ccswap codex run work@example.com -- --yolo` |
 
-  If you have set Orca's agent command to `ccswap run -- …`, the account is filled in. Commands the plugin does not recognise are left as they are.
+  If you have set Orca's agent command to `ccswap run -- …`, the account is filled in. Commands the plugin does not recognise are left as they are. On Windows the plugin removes `CODEX_HOME` from the environment of a Codex launch instead of using `env -u`.
 - **Shows where each account comes from**: in the panel (per agent), in the status bar, and in a log of recent launches.
 - **Sets the machine up by itself.** If ccswap is missing it is installed (`uv tool install ccswap`, else `pipx install ccswap`, else uv's official installer first). The Claude Code and Codex logins already on the machine are added to ccswap. More accounts can be signed in from the panel, in a throwaway profile, so the machine's default login is not changed.
 
 ### Which account is used
 
 1. A folder or project binding: the longest matching path. An Orca worktree also matches its main repository.
-2. Otherwise, the binding of the workspace that dispatched it (up to 3 levels up).
+2. Otherwise, the binding of the workspace that dispatched it (up to 3 levels up). If this lookup times out, the launch log says so.
 3. Otherwise, the default login, unchanged.
+
+Without the Orca CLI only step 2 is lost; folder and project bindings still apply (paths then come from Orca's workspace list).
+
+If a bound account is no longer in ccswap, or needs signing in again, the agent is still started with that account (it will fail to start, rather than silently using another one). The launch log and the panel show a warning.
 
 ### Supported agents
 
@@ -47,8 +51,8 @@ Requirements: Orca 1.4.248 or later on macOS, Linux or Windows, and Claude Code 
 ## Using it
 
 - **Panel → agent tab (Claude Code / Codex)**: the focused workspace's account and why it was picked. Pickers bind this folder or the whole project.
-- **Bots / Projects / Other folders**: one picker per row; choose *(unbound)* to remove a binding. *Other folders* takes any absolute path.
-- **Accounts**: add an account (opens the sign-in page in your browser), or re-login one whose session expired.
+- **Bots / Projects / Other folders**: one picker per row; choose *(unbound)* to remove a binding (removing a path that has no binding also succeeds). *Other folders* takes any absolute path. Agents without per-folder binding (Antigravity) are rejected.
+- **Accounts**: add an account (opens the sign-in page in your browser), or re-login one whose session expired. A Codex re-login must use the same email. Disabling the plugin stops any setup job in progress.
 - Bindings apply to agents started **after** the change. Agents that are already running keep their account.
 - If you remove the plugin, Claude Code bindings stay in ccswap (so `ccswap run` in a terminal still uses them; `ccswap unmap <path>` removes one). Codex bindings live in the plugin's storage and go with it.
 
@@ -62,13 +66,13 @@ the status bar reads "帳號：由遠端決定", and launches there are left unt
 ## Privacy and what runs on your machine
 
 - No telemetry. The plugin sends nothing anywhere itself.
-- It runs local commands: `ccswap`, `claude auth …`, `codex login`, and the Orca CLI (`orca worktree show`, to learn which workspace dispatched which).
+- It runs local commands: `ccswap`, `claude auth …`, `codex login`, and the Orca CLI (`orca worktree show`, to learn which workspace dispatched which). Without the Orca CLI, inheriting from the dispatching workspace is unavailable.
 - The first-run install downloads ccswap from PyPI and, if needed, uv from astral.sh.
 - Signing in opens the provider's own sign-in page (claude.ai or auth.openai.com) in your browser.
 
 ## Optional: a `claude` router script
 
-Launches also carry `CLAUDE_ROUTER_ACCOUNT` and `CLAUDE_ROUTER_VIA`. A wrapper script installed as `claude` can honour these. If one reads DeepSeek rules from `~/.config/claude-router/deepseek-{paths,bots}`, the panel shows them too. Neither is needed.
+Launches also carry `CLAUDE_ROUTER_ACCOUNT` and `CLAUDE_ROUTER_VIA`. A wrapper script installed as `claude` can honour these. If one reads DeepSeek rules from `~/.config/claude-router/deepseek-{paths,bots}`, the panel shows them too. Without a router script the DeepSeek rules do not apply: launches follow the bindings. Neither is needed.
 
 ## Develop
 

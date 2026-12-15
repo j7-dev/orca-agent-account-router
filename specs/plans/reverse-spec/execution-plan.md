@@ -46,7 +46,9 @@
 | create | /hooks/agent.launch.before | 啟動 hook，永遠 continue |
 | create | /events/workspace.{created,removed,changed}、/panel-events/state.changed | 事件 |
 
-## Phase 05-07: Implementation
+## Phase 05-07: Implementation（已完成，v0.4.0）
+
+> 狀態：已完成。回補測試與 17 條 `@pending` Rule 的實作皆已在 v0.4.0 完成，執行細節與進度見 [implementation/plan.md](../implementation/plan.md)。以下表格保留為當時的計畫紀錄。
 
 | 操作 | 目標 | 說明 |
 |------|------|------|

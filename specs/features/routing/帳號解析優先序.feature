@@ -187,7 +187,7 @@ Feature: 帳號解析優先序
         | default |       |
 
   Rule: 後置（回應）- 綁定到 ccswap 已不存在、或需要重新登入的帳號時，解析結果照樣回報該帳號（不偷偷換帳號）
-    # 裁決 Q5：解析維持現行行為；警告由 launch 啟動紀錄與 panel 顯示（見各自的 @pending Rule）。
+    # 裁決 Q5：解析維持現行行為；警告由 launch 啟動紀錄與 panel 顯示（見 launch 與 panel 已實作的 Rule，v0.4.0）。
 
     Example: 綁到 ccswap 已沒有的帳號仍回報該帳號
       Given 已有以下目錄綁定：

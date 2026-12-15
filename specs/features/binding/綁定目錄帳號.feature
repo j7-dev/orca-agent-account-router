@@ -136,7 +136,7 @@ Feature: 綁定目錄帳號
         | codex    | /home/me/DEV/site | client@example.com |
 
   Rule: 後置（狀態）- 需要重新登入的帳號也可以被綁定
-    # 裁決 Q5：維持可綁定；啟動時照綁定帳號啟動，警告見 launch 與 panel 的 @pending Rule。
+    # 裁決 Q5：維持可綁定；啟動時照綁定帳號啟動，警告見 launch 與 panel 已實作的 Rule（v0.4.0）。
 
     Example: 綁定需要重新登入的帳號
       When 使用者綁定目錄：
