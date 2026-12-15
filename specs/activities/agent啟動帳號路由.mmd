@@ -1,0 +1,97 @@
+%% ═══ 區段一：Activity 標頭與 Actor 宣告 ═══
+%% [ACTIVITY] Agent 啟動帳號路由（agent.launch.before）
+%% [ACTOR] Orca -> {specs/actors/Orca.md}
+%% 說明：整個流程在 Orca 的 2 秒 hook 時限內完成；逾時、throw、崩潰都由 Orca 視為通過（照原指令啟動）。
+%% 帳號解析規則見 features/routing/帳號解析優先序.feature；指令改寫格式見 features/launch/啟動指令改寫格式.feature。
+
+flowchart TD
+
+%% ═══ 區段二：節點定義 ═══
+
+    Start(( ))
+
+    %% [STEP:1] @Orca {features/launch/啟動agent前改寫指令.feature}
+    S1["@Orca<br/>啟動 agent 前呼叫 hook"]
+
+    %% [DECISION:1a] agent 是 ccswap 管理的 provider？（claude / codex / antigravity|agy）
+    D1a{"provider 可辨識？"}
+
+    %% [BRANCH:1a:不可辨識] @Orca {features/launch/啟動agent前改寫指令.feature}
+    B1a_no["照原樣啟動（不寫啟動紀錄）"]
+
+    %% [DECISION:1b] 啟動事件帶 workspaceId？
+    D1b{"有 workspace？"}
+
+    %% [BRANCH:1b:沒有] @Orca {features/launch/啟動agent前改寫指令.feature}
+    B1b_no["照原樣啟動＋紀錄「沒有 workspace」"]
+
+    %% [DECISION:1c] workspace 在其他主機（ssh: / runtime: / 其他非 local hostId）？
+    D1c{"遠端 workspace？"}
+
+    %% [BRANCH:1c:遠端] @Orca {features/launch/啟動agent前改寫指令.feature}
+    B1c_remote["照原樣啟動＋紀錄「由那台的 plugin 決定」"]
+
+    %% 裁決 Q6【待實作】：git 查詢也算進 1.3 秒預算；逾時沒查完的上層在啟動紀錄註明「上層查詢逾時」。
+    %% [STEP:2] @Orca {features/launch/啟動agent前改寫指令.feature}
+    S2["@Orca<br/>重讀 Claude 綁定＋查 workspace 路徑與上下層（含 git 查詢共 1.3 秒預算）"]
+
+    %% 裁決 Q2【待實作】：workspace 路徑先查 topology；查不到時用 host API workspace.list 的 path 補上。
+    %% 只有兩者都查不到才走 B2a_unknown。沒有 Orca CLI 時目錄 / 專案綁定仍生效，只失去「沿用上層」。
+    %% [DECISION:2a] 查得到 workspace 自己的路徑？
+    D2a{"workspace 已知？"}
+
+    %% [BRANCH:2a:查不到] @Orca {features/launch/啟動agent前改寫指令.feature}
+    B2a_unknown["照原樣啟動＋紀錄「查不到 workspace」"]
+
+    %% [STEP:3] @Orca {features/routing/帳號解析優先序.feature}
+    S3["@Orca<br/>依優先序解析帳號"]
+
+    %% [DECISION:3a] 解析結果
+    D3a{"解析來源"}
+
+    %% 裁決 Q3【待實作】：偵測不到路由器腳本時忽略 DeepSeek 規則，往下解析綁定；只有路由器腳本存在時才會得到 DeepSeek 來源。
+    %% 裁決 Q5【待實作】：綁定帳號已不在 ccswap 或需要重新登入時仍照綁定改寫（啟動會失敗），啟動紀錄加警告。
+    %% [BRANCH:3a:DeepSeek或預設] @Orca {features/launch/啟動agent前改寫指令.feature}
+    B3a_none["照原樣啟動＋紀錄來源"]
+
+    %% 裁決 Q8【待實作】：run 支援度存進 storage，啟用時先沿用上次結果。裁決 Q9【待實作】：Windows 由 hook 從 env 移除 CODEX_HOME。
+    %% [DECISION:3b] 有 ccswap、ccswap 支援此 provider 的 run、指令格式認得？
+    D3b{"可改寫？"}
+
+    %% [BRANCH:3b:可改寫] @Orca {features/launch/啟動指令改寫格式.feature}
+    B3b_wrap["改寫為 ccswap run＋（Claude）帶 CLAUDE_ROUTER_* 環境變數"]
+
+    %% [BRANCH:3b:不可改寫] @Orca {features/launch/啟動agent前改寫指令.feature}
+    B3b_keep["原指令＋（Claude）只帶 CLAUDE_ROUTER_ACCOUNT / VIA；紀錄未套用原因"]
+
+    %% [MERGE:3b]
+    M3b(( ))
+
+    End((( )))
+
+%% ═══ 區段三：邊定義 ═══
+
+    Start --> S1
+    S1 --> D1a
+    D1a -- 不可辨識 --> B1a_no
+    D1a -- 可辨識 --> D1b
+    D1b -- 沒有 --> B1b_no
+    D1b -- 有 --> D1c
+    D1c -- 遠端 --> B1c_remote
+    D1c -- 本機 --> S2
+    S2 --> D2a
+    D2a -- 查不到 --> B2a_unknown
+    D2a -- 查得到 --> S3
+    S3 --> D3a
+    D3a -- DeepSeek或預設 --> B3a_none
+    D3a -- 有綁定帳號 --> D3b
+    D3b -- 可改寫 --> B3b_wrap
+    D3b -- 不可改寫 --> B3b_keep
+    B3b_wrap --> M3b
+    B3b_keep --> M3b
+    B1a_no --> End
+    B1b_no --> End
+    B1c_remote --> End
+    B2a_unknown --> End
+    B3a_none --> End
+    M3b --> End

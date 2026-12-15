@@ -1,0 +1,49 @@
+%% ═══ 區段一：Activity 標頭與 Actor 宣告 ═══
+%% [ACTIVITY] Workspace 上下層追蹤與狀態列
+%% [ACTOR] Orca -> {specs/actors/Orca.md}
+%% 說明：上下層（parent）只能由 Orca CLI `orca worktree show` 查得；結果存進 orca.storage「topology」，
+%% worker 重啟後 hook 可立即使用。
+%% 裁決 Q19【待實作】：每 30 秒重讀本機設定後，若聚焦 workspace 的結果改變就更新狀態列。
+
+flowchart TD
+
+%% ═══ 區段二：節點定義 ═══
+
+    Start(( ))
+
+    %% [STEP:1] @Orca {features/orca-events/啟用plugin.feature}
+    S1["@Orca<br/>啟用 plugin：載入 topology、讀本機設定、讀聚焦 workspace、背景掃描、排定定時器"]
+
+    %% [FORK:1a] 之後各事件獨立發生
+    F1a[["並行"]]
+
+    %% [PARALLEL:1a:1] @Orca {features/orca-events/新workspace建立.feature}
+    P1a_1["@Orca<br/>workspace 建立：查兩次上下層（立即＋3 秒後）"]
+
+    %% [PARALLEL:1a:2] @Orca {features/orca-events/workspace移除.feature}
+    P1a_2["@Orca<br/>workspace 移除：遺忘該節點"]
+
+    %% [PARALLEL:1a:3] @Orca {features/orca-events/切換聚焦workspace.feature}
+    P1a_3["@Orca<br/>聚焦 workspace 改變：更新狀態列"]
+
+    %% [JOIN:1a]
+    J1a(( ))
+
+    %% 裁決 Q16【待實作】：停用時同時取消進行中的設定工作並刪除暫時資料夾。
+    %% [STEP:2] @Orca {features/orca-events/啟用plugin.feature}
+    S2["@Orca<br/>停用 plugin：清除所有定時器、取消設定工作"]
+
+    End((( )))
+
+%% ═══ 區段三：邊定義 ═══
+
+    Start --> S1
+    S1 --> F1a
+    F1a --> P1a_1
+    F1a --> P1a_2
+    F1a --> P1a_3
+    P1a_1 --> J1a
+    P1a_2 --> J1a
+    P1a_3 --> J1a
+    J1a --> S2
+    S2 --> End

@@ -1,0 +1,109 @@
+%% ═══ 區段一：Activity 標頭與 Actor 宣告 ═══
+%% [ACTIVITY] 首次設定與帳號登入
+%% [ACTOR] Orca -> {specs/actors/Orca.md}
+%% [ACTOR] 使用者 -> {specs/actors/使用者.md}
+%% 說明：自動設定（features/setup/自動設定.feature）在 plugin 啟用 15 秒後、以及每次面板查看狀態時觸發；
+%% 同一時間只會有一個設定工作（安裝 / 新增帳號 / 重新登入）在跑。
+
+flowchart TD
+
+%% ═══ 區段二：節點定義 ═══
+
+    Start(( ))
+
+    %% [STEP:1] @Orca {features/orca-events/啟用plugin.feature}
+    S1["@Orca<br/>啟用 plugin"]
+
+    %% [STEP:2] @使用者 {features/panel/查看帳號路由狀態.feature}
+    S2["@使用者<br/>打開面板查看狀態"]
+
+    %% [DECISION:2a] 自動設定判斷：本機有 ccswap？
+    D2a{"有 ccswap？"}
+
+    %% 裁決 Q1（2026-12-15）：維持全自動，不需事先同意；啟用後自動安裝，失敗後每天最多自動重試一次（README 揭露）。
+    %% [DECISION:2a1] 距上次自動安裝未滿一天、或關閉自動設定、或已有工作在跑？
+    D2a1{"可自動安裝？"}
+
+    %% [BRANCH:2a1:可] @Orca {features/setup/自動設定.feature}
+    B2a1_yes["自動安裝 ccswap（uv → pipx → uv 官方安裝程式）並匯入目前 Claude 登入"]
+
+    %% [BRANCH:2a1:不可] @Orca {features/setup/自動設定.feature}
+    B2a1_no["略過，等下次"]
+
+    %% [BRANCH:2a:有] @Orca {features/setup/自動設定.feature}
+    B2a_yes["安靜匯入：Claude 預設登入不在 ccswap 就加入；ccswap 沒有 Codex 帳號且 Codex 已登入就加入"]
+
+    %% [MERGE:2a]
+    M2a(( ))
+
+    %% [DECISION:2b] 設定就緒（有 ccswap 且至少一個帳號）？
+    D2b{"設定就緒？"}
+
+    %% [BRANCH:2b:未就緒] @使用者 {features/setup/安裝並設定ccswap.feature}
+    B2b_no["@使用者<br/>按「自動安裝並設定」或「登入第一個 Claude 帳號」"]
+
+    %% [STEP:3] @使用者 {features/setup/新增帳號.feature}
+    S3["@使用者<br/>新增帳號（暫時 profile 登入）"]
+
+    %% [DECISION:3a] 登入頁能回呼 CLI？
+    D3a{"需要貼代碼？"}
+
+    %% [BRANCH:3a:需要] @使用者 {features/setup/送出登入代碼.feature}
+    B3a_code["@使用者<br/>貼上登入頁代碼"]
+
+    %% [BRANCH:3a:不需要] @使用者 {features/setup/新增帳號.feature}
+    B3a_auto["瀏覽器回呼，CLI 自行結束"]
+
+    %% [MERGE:3a]
+    M3a(( ))
+
+    %% [DECISION:3b] 登入結果
+    D3b{"登入結果"}
+
+    %% [BRANCH:3b:完成] @使用者 {features/setup/新增帳號.feature}
+    B3b_done["帳號加入 ccswap，暫時 profile 刪除"]
+
+    %% [BRANCH:3b:失敗或逾時] @使用者 {features/setup/新增帳號.feature}
+    B3b_fail["工作標示失敗，顯示紀錄"]
+
+    %% [BRANCH:3b:取消] @使用者 {features/setup/取消設定工作.feature}
+    B3b_cancel["@使用者<br/>取消工作"]
+
+    %% [STEP:4] @使用者 {features/setup/關閉設定工作結果.feature}
+    S4["@使用者<br/>關閉工作結果"]
+
+    %% [STEP:5] @使用者 {features/setup/重新登入帳號.feature}
+    S5["@使用者<br/>替「需重新登入」的帳號重新登入"]
+
+    End((( )))
+
+%% ═══ 區段三：邊定義 ═══
+
+    Start --> S1
+    S1 --> S2
+    S2 --> D2a
+    D2a -- 沒有 --> D2a1
+    D2a1 -- 可 --> B2a1_yes
+    D2a1 -- 不可 --> B2a1_no
+    D2a -- 有 --> B2a_yes
+    B2a1_yes --> M2a
+    B2a1_no --> M2a
+    B2a_yes --> M2a
+    M2a --> D2b
+    D2b -- 未就緒 --> B2b_no
+    D2b -- 已就緒 --> S3
+    B2b_no --> S3
+    S3 --> D3a
+    D3a -- 需要 --> B3a_code
+    D3a -- 不需要 --> B3a_auto
+    B3a_code --> M3a
+    B3a_auto --> M3a
+    M3a --> D3b
+    D3b -- 完成 --> B3b_done
+    D3b -- 失敗或逾時 --> B3b_fail
+    D3b -- 取消 --> B3b_cancel
+    B3b_done --> S4
+    B3b_fail --> S4
+    B3b_cancel --> S4
+    S4 --> S5
+    S5 --> End

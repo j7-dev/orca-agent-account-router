@@ -132,7 +132,7 @@ export const onRemote: RouterState = {
     '這個 workspace 在遠端 Orca 主機上，它的 bot、目錄綁定與 ccswap 帳號都在那台機器，本機這份 plugin 讀不到，所以這裡不顯示綁定。請在遠端 Orca 主機的 Orca 也安裝並核准 Agent Account Router，再到那台的「Agent 帳號」面板查看或設定。',
   remote: {
     workspaceId: 'runtime-ws-1',
-    name: '甄簡單行銷',
+    name: '行銷 bot',
     path: '/home/me/.orca/bots/seo',
     hostId: 'runtime:abc123',
     hostLabel: '遠端 Orca 主機',

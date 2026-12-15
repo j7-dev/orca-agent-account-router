@@ -1,0 +1,47 @@
+# AIBDD 參數：Agent Account Router（Orca plugin，逆向規格化）
+# 本 plugin 不是 web 專案：沒有 HTTP API 與資料庫。
+#   - api.yml 描述的是 panel ↔ worker 的 plugin request 契約、agent.launch.before hook 與 Orca 事件
+#     （以 OpenAPI 格式表達，path 是契約名稱，不是 HTTP 路由）。
+#   - erm.dbml 描述的是 plugin 讀寫的持久狀態（ccswap 檔案、orca.storage 鍵、記憶體中的設定工作）。
+
+# ---- 共用參數 ----
+SPECS_ROOT_DIR: specs
+CLARIFY_DIR: ${SPECS_ROOT_DIR}/clarify
+MAX_QUESTIONS_PER_ROUND: 10
+ACTIVITIES_DIR: ${SPECS_ROOT_DIR}/activities
+ACTIVITY_EXT: .mmd
+FEATURE_SPECS_DIR: ${SPECS_ROOT_DIR}/features
+API_SPECS_DIR: ${SPECS_ROOT_DIR}
+ENTITY_SPECS_DIR: ${SPECS_ROOT_DIR}
+ACTORS_DIR: ${SPECS_ROOT_DIR}/actors
+PLAN_DIR: ${SPECS_ROOT_DIR}/plans/reverse-spec
+
+# ---- 技術堆疊：Orca plugin（trusted-worker，TypeScript，pluginApi 1） ----
+STACK: orca-plugin
+ORCA_ENGINE: ">=1.4.248"
+PLUGIN_ID: agent-account-router
+PLUGIN_MANIFEST: orca-plugin.json
+PLUGIN_EXECUTION: trusted-worker
+PLUGIN_SRC_DIR: src
+PLUGIN_WORKER_ENTRY: ${PLUGIN_SRC_DIR}/worker.ts
+PLUGIN_PANEL_ENTRY: ${PLUGIN_SRC_DIR}/panel.tsx
+PLUGIN_PROTOCOL_FILE: ${PLUGIN_SRC_DIR}/protocol.ts
+PLUGIN_FIXTURES_FILE: ${PLUGIN_SRC_DIR}/fixtures.ts
+PLUGIN_CHECK_FILE: ${PLUGIN_SRC_DIR}/panel.check.ts
+
+# ---- 測試 ----
+# 測試框架：orca/testing（node:test 底層）。單元測試為 src/*.test.ts(x)，與純函式模組同層。
+# 規格中的 Example 對應到：純函式 → src/<module>.test.ts；worker 行為 → src/worker.test.ts（mountWorker + mockHost）；
+# panel 行為 → src/panel.test.tsx（mount + mockHost）；panel 畫面情境 → src/panel.check.ts。
+# 標籤慣例：
+#   @pending       = 待實作的新行為（老大 2026-12-15 裁決 Q1–Q19 後確定，現行程式尚未做到）。
+#                    標在 Rule 上；跑既有回歸測試時先排除，TDD 時逐條拿掉標籤當 Red。
+#   @rule-library  = 多個觸發點共用的純函式規則（不是獨立觸發點）。
+PENDING_TAG: "@pending"
+TEST_FRAMEWORK: orca/testing
+TEST_FILE_PATTERN: ${PLUGIN_SRC_DIR}/*.test.ts
+TEST_CMD: orca plugin test . --json
+CHECK_CMD: orca plugin check . --json
+VALIDATE_CMD: orca plugin validate . --json
+TYPECHECK_CMD: npx -p typescript@5 tsc -p . --noEmit
+# 注意：Linux 上 PATH 的 /usr/bin/orca 是 GNOME 螢幕閱讀器；`orca` 指 Orca IDE 的 orca-ide CLI。

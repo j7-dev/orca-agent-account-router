@@ -1,0 +1,206 @@
+// Agent Account Router — 持久狀態模型（逆向規格化，v0.3.3）
+// 本 plugin 沒有資料庫。以下每張「表」是一份實際的資料來源：
+//   [ccswap]  ccswap 自己的檔案（plugin 只讀，寫入一律透過 ccswap 指令）
+//             位置：Linux $XDG_DATA_HOME/claude-swap 或 ~/.local/share/claude-swap；macOS / Windows ~/.claude-swap-backup
+//   [storage] orca.storage（storage:own，plugin 自己的 key-value）
+//   [memory]  worker 記憶體（重啟即消失）
+//   [file]    其他本機檔案（只讀）
+
+Project agent_account_router {
+  database_type: 'none'
+  Note: 'Orca plugin 的資料來源模型；表名前綴標示來源：ccswap_ / storage_ / memory_ / file_'
+}
+
+Enum provider {
+  claude
+  codex
+  agy [note: 'Antigravity；ccswap 有 agy run 時才可依目錄綁定']
+}
+
+Enum resolution_source {
+  deepseek [note: '僅 Claude；只看 workspace 自己']
+  direct
+  project
+  ancestor
+  inherited
+  default
+}
+
+Enum launch_source {
+  deepseek
+  direct
+  project
+  ancestor
+  inherited
+  default
+  unknown [note: '沒有 workspace、遠端、查不到 workspace']
+}
+
+Enum job_kind {
+  install
+  add
+  relogin
+}
+
+Enum job_status {
+  running
+  done
+  failed
+  cancelled
+}
+
+Enum host_kind {
+  local
+  ssh
+  runtime
+  other
+}
+
+Enum router_state {
+  ok
+  outdated
+  none
+}
+
+// ---------------------------------------------------------------- ccswap
+
+Table ccswap_mappings {
+  path varchar [pk, note: 'mappings.json 的 key；保留 ccswap 存的寫法（Windows 可能是小寫）']
+  email varchar [not null, note: 'Claude 帳號']
+  Note: '''
+  Claude 的目錄綁定（mappings.json：{ mappings: { "<path>": { email } } }）。
+  寫入：ccswap map <email> <path> / ccswap unmap <path>。終端機的 ccswap run 與路由器腳本共用。
+  每次 Claude 啟動前、以及每 30 秒重讀。沒有 email 的列略過；檔案讀不到或壞掉視為沒有綁定。
+  '''
+}
+
+Table ccswap_accounts {
+  provider provider [not null]
+  number int [not null, note: '≥ 1；ccswap 的帳號編號']
+  email varchar [not null]
+  active boolean [not null, note: '是否為該 agent 目前的預設登入']
+  needs_relogin boolean [not null, note: 'usageStatus = relogin_required']
+  plan varchar [null, note: 'plan.label 或 planType']
+
+  indexes {
+    (provider, number) [pk]
+    (provider, email) [unique]
+  }
+  Note: '''
+  來源：ccswap list --json（最多 60 秒，啟用時、每 10 分鐘、重新整理、設定工作結束後讀）。
+  第一次 list 回來前，Claude 帳號暫用 sequence.json（activeAccountNumber、accounts{number:{email}}），needs_relogin=false、plan=null。
+  '''
+}
+
+// ---------------------------------------------------------------- orca.storage
+
+Table storage_bindings {
+  provider provider [not null, note: 'codex 或 agy（claude 不存這裡）']
+  path varchar [not null, note: '已去掉結尾分隔符；根目錄保留；比對用 normPath。現行刪除用字串完全相同；【待實作 Q13】刪除改用正規化比對，沒有綁定也算成功']
+  email varchar [not null, ref: > ccswap_accounts.email]
+
+  indexes {
+    (provider, path) [pk]
+  }
+  Note: 'orca.storage key "bindings"：{ codex?: { "<path>": "<email>" }, agy?: { ... } }。只對 Orca 啟動的 agent 生效。'
+}
+
+Table storage_topology {
+  key varchar [pk, note: 'selector（id:<id>、folder:<uuid>…）或純 id；同一節點存兩個 key']
+  id varchar [not null, note: 'workspace id（worktree 為 <repoId>::<path>）']
+  path varchar [not null]
+  name varchar [null, note: 'Orca displayName']
+  parent varchar [null, note: '派出它的上層 workspace 的 selector']
+  git_root varchar [null, note: 'git --git-common-dir 去掉 /.git；非 git 為 null']
+  at bigint [not null, note: '查詢時間（ms）；沒有過期機制（裁決 Q18 維持）']
+  Note: 'orca.storage key "topology"。workspace.created / 掃描 / 啟動後寫入；workspace.removed 刪除該節點所有 key；啟用時先載入。'
+}
+
+Ref: storage_topology.parent > storage_topology.key
+
+Table storage_launches {
+  at bigint [not null, note: '啟動時間（ms）；陣列最新在前']
+  provider provider [null]
+  workspace_id varchar [null]
+  name varchar [null]
+  email varchar [null, note: '只在改寫成功、或 provider 為 claude 時記錄']
+  source launch_source [not null]
+  detail varchar [not null, note: '來源說明＋未套用原因']
+  Note: '''
+  orca.storage key "launches"：陣列，最多 50 筆，超過丟最舊。
+  【待實作】detail 附加：Q5「（警告：ccswap 沒有此帳號）/（警告：此帳號需要重新登入）」、Q6「（上層查詢逾時）」。
+  '''
+}
+
+Table storage_run_support {
+  provider provider [pk]
+  supported boolean [not null, note: '上次背景偵測的結果']
+  Note: '【待實作 Q8】orca.storage 新 key（建議名 "runSupport"）：{ claude, codex, agy: boolean }。每次偵測完寫入，啟用時先載入。'
+}
+
+Table storage_auto_install {
+  last_attempt_at bigint [not null, note: '上次自動安裝嘗試時間；24 小時內不再自動嘗試']
+  Note: 'orca.storage key "autoInstallAt"（單一數值）。'
+}
+
+// ---------------------------------------------------------------- worker 記憶體
+
+Table memory_setup_job {
+  kind job_kind [not null]
+  title varchar [not null]
+  status job_status [not null]
+  message varchar [not null]
+  url varchar [null, note: 'CLI 印出的登入網址（含 oauth）']
+  waiting_for_code boolean [not null]
+  log text [not null, note: '最多 40 行，去掉跳脫碼']
+  started_at bigint [not null]
+  ended_at bigint [null]
+  temp_profile varchar [null, note: '暫時 CLAUDE_CONFIG_DIR / CODEX_HOME；工作結束時刪除；【待實作 Q16】plugin 停用時也取消並刪除']
+  Note: '同一時間最多一個 running；dismiss 後清空。'
+}
+
+Table memory_run_support {
+  provider provider [pk]
+  supported boolean [not null, note: 'claude：有 ccswap 即 true；codex / agy：<sub> --help 含 run。從未偵測過時預設 claude=true、其他 false；【待實作 Q8】啟用時先載入 storage_run_support']
+}
+
+Table memory_remote_workspaces {
+  workspace_id varchar [pk]
+  name varchar [null]
+  path varchar [not null]
+  host_id varchar [not null, note: 'ssh:… / runtime:… / 其他非 local 值']
+  host_label varchar [not null]
+  kind host_kind [not null, note: '不會是 local']
+  Note: '''
+  來自 host API workspace.list；hook 最多 30 秒、狀態列 5 秒、面板每次重讀。
+  【待實作 Q2】同一份清單的本機列（hostId local / 空）也要保留 path，供沒有 Orca CLI 時補 workspace 路徑；
+  【待實作 Q10】只靠路徑後綴命中時，用 repo id 與本機同路徑列消歧。
+  '''
+}
+
+// ---------------------------------------------------------------- 其他本機檔案（只讀）
+
+Table file_bots {
+  slug varchar [pk, note: '~/.orca/bots/<slug>']
+  name varchar [not null, note: 'bot.json 的 name；缺少或壞掉用 slug']
+  path varchar [not null]
+}
+
+Table file_deepseek_rules {
+  kind varchar [not null, note: 'path（deepseek-paths）或 bot（deepseek-bots，比對 bot 名稱）']
+  value varchar [not null, note: '~ 展開為家目錄']
+
+  indexes {
+    (kind, value) [pk]
+  }
+  Note: '~/.config/claude-router/deepseek-{paths,bots}；一行一筆，# 註解。'
+}
+
+Table file_router_script {
+  live_path varchar [pk, note: '~/.local/bin/claude']
+  master_path varchar [not null, note: '~/.local/share/claude-router/claude']
+  state router_state [not null]
+}
+
+// 邏輯關聯（非強制）：ccswap_mappings.email → ccswap_accounts.email（provider = claude）；
+// file_deepseek_rules.value（kind = bot）→ file_bots.name。綁到 ccswap 已沒有的帳號是允許的狀態（裁決 Q5：照綁定啟動並警告）。

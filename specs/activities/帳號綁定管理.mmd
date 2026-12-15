@@ -1,0 +1,70 @@
+%% ═══ 區段一：Activity 標頭與 Actor 宣告 ═══
+%% [ACTIVITY] 帳號綁定管理
+%% [ACTOR] 使用者 -> {specs/actors/使用者.md}
+%% 說明：綁定只影響「之後」啟動的 agent，已在跑的不會換帳號。Claude 綁定寫進 ccswap mappings.json，
+%% Codex / Antigravity 綁定寫進 plugin storage。
+
+flowchart TD
+
+%% ═══ 區段二：節點定義 ═══
+
+    Start(( ))
+
+    %% [STEP:1] @使用者 {features/panel/查看帳號路由狀態.feature}
+    S1["@使用者<br/>查看目前 workspace 每種 agent 的帳號與來源"]
+
+    %% [DECISION:1a] 聚焦的 workspace 狀態
+    D1a{"workspace 狀態"}
+
+    %% [BRANCH:1a:遠端] @使用者 {features/panel/查看帳號路由狀態.feature}
+    B1a_remote["顯示「請在那台主機安裝並核准 plugin」，不顯示綁定選單"]
+
+    %% [BRANCH:1a:查不到或未聚焦] @使用者 {features/panel/查看帳號路由狀態.feature}
+    B1a_unknown["顯示說明文字，仍可在 Bots／專案／其他目錄分頁綁定"]
+
+    %% 裁決 Q5【待實作】：目前帳號已不在 ccswap 或需要重新登入時，面板顯示警告。
+    %% [BRANCH:1a:本機已知] @使用者 {features/panel/查看帳號路由狀態.feature}
+    B1a_local["顯示帳號、來源與「此目錄／整個專案」選單"]
+
+    %% [MERGE:1a]
+    M1a(( ))
+
+    %% [DECISION:1b] 使用者選擇
+    D1b{"選單選擇"}
+
+    %% [BRANCH:1b:選帳號] @使用者 {features/binding/綁定目錄帳號.feature}
+    B1b_bind["@使用者<br/>綁定目錄 / 專案 / bot 到帳號"]
+
+    %% [BRANCH:1b:選未綁定] @使用者 {features/binding/解除目錄綁定.feature}
+    B1b_unbind["@使用者<br/>解除綁定"]
+
+    %% [BRANCH:1b:重新整理] @使用者 {features/panel/重新整理.feature}
+    B1b_refresh["@使用者<br/>重新整理（重讀帳號、重查上下層）"]
+
+    %% [MERGE:1b]
+    M1b(( ))
+
+    %% [STEP:2] @使用者 {features/panel/查看帳號路由狀態.feature}
+    S2["@使用者<br/>收到新狀態，狀態列同步更新"]
+
+    End((( )))
+
+%% ═══ 區段三：邊定義 ═══
+
+    Start --> S1
+    S1 --> D1a
+    D1a -- 遠端 --> B1a_remote
+    D1a -- 查不到或未聚焦 --> B1a_unknown
+    D1a -- 本機已知 --> B1a_local
+    B1a_remote --> M1a
+    B1a_unknown --> M1a
+    B1a_local --> M1a
+    M1a --> D1b
+    D1b -- 選帳號 --> B1b_bind
+    D1b -- 選未綁定 --> B1b_unbind
+    D1b -- 重新整理 --> B1b_refresh
+    B1b_bind --> M1b
+    B1b_unbind --> M1b
+    B1b_refresh --> M1b
+    M1b --> S2
+    S2 --> End

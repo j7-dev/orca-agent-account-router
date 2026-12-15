@@ -50,6 +50,7 @@ Requirements: Orca 1.4.248 or later on macOS, Linux or Windows, and Claude Code 
 - **Bots / Projects / Other folders**: one picker per row; choose *(unbound)* to remove a binding. *Other folders* takes any absolute path.
 - **Accounts**: add an account (opens the sign-in page in your browser), or re-login one whose session expired.
 - Bindings apply to agents started **after** the change. Agents that are already running keep their account.
+- If you remove the plugin, Claude Code bindings stay in ccswap (so `ccswap run` in a terminal still uses them; `ccswap unmap <path>` removes one). Codex bindings live in the plugin's storage and go with it.
 
 ### Remote workspaces (SSH hosts, paired Orca servers)
 

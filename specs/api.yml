@@ -1,0 +1,541 @@
+openapi: 3.1.0
+info:
+  title: Agent Account Router — plugin 契約
+  version: 0.3.3
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    Orca plugin「agent-account-router」的對外契約（逆向規格化，事實依據 src/protocol.ts、src/worker.ts）。
+    這不是 HTTP API：
+      - `/requests/{name}` 是 panel 以 `plugin.request(name, input)` 呼叫 worker 的 request（PluginRequests）。
+        回傳值即 200 的 body；錯誤以帶 `code` 的 Error 拋出（對應 4xx 回應，code 見 Error schema）。
+      - `/hooks/agent.launch.before` 是 Orca 在啟動 agent 前呼叫的 hook；`onError: pass`——2 秒內沒回應、throw、崩潰都視為通過。
+      - `/events/{name}` 是 Orca 送給 worker 的事件；`/panel-events/state.changed` 是 worker 送給 panel 的通知。
+    Host 限制：request input ≤ 64 KiB、answer ≤ 1 MiB；post ≤ 256 KiB 且每 10 秒 ≤ 200 次。
+    所有 request 的 `workspaceId` 是面板聚焦的 workspace（可為 null），回傳的都是完整的新狀態 RouterState。
+security: []  # 無認證：panel 與 worker 同屬一個 plugin，由 Orca host 隔離
+servers:
+  - url: orca-plugin://agent-account-router
+    description: Orca plugin 傳輸（非 HTTP）
+
+paths:
+  /requests/state.get:
+    post:
+      operationId: stateGet
+      summary: 面板要顯示的全部狀態（同時在背景觸發自動設定）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+
+  /requests/bind:
+    post:
+      operationId: bind
+      summary: 把目錄綁定到某種 agent 的 ccswap 帳號
+      description: |
+        Claude → `ccswap map <email> <path>`（mappings.json）；Codex / Antigravity → orca.storage `bindings`。
+        路徑結尾分隔符會去掉（根目錄保留）。email 不在快取時先重讀 ccswap 帳號一次。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/WorkspaceInput'
+                - type: object
+                  required: [provider, path, email]
+                  properties:
+                    provider: { $ref: '#/components/schemas/Provider' }
+                    path: { type: string, description: 絕對路徑（POSIX、X:\ 或 UNC），不可含 NUL }
+                    email: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400':
+          description: invalid_params（不認得的 agent / 路徑必須是絕對路徑 / ccswap 沒有 <agent> 帳號 <email>）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '503':
+          description: |
+            unavailable。現行：找不到 ccswap（僅 Claude）。
+            【待實作 Q12】agent 不支援依目錄綁定（沒有 ccswap 或沒有該 agent 的 run）時一律回 unavailable，
+            訊息「ccswap 無法替 <agent> 指定帳號，不能依目錄綁定」；檢查順序 agent 種類 → 路徑 → 支援度 → 帳號。
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '502':
+          description: action_failed（ccswap map 失敗：<輸出末 300 字>）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /requests/unbind:
+    post:
+      operationId: unbind
+      summary: 解除某目錄某種 agent 的綁定
+      description: |
+        【待實作 Q13】用正規化路徑找既有綁定；沒有綁定時一律成功且不呼叫 ccswap；有綁定時以儲存時的寫法刪除。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/WorkspaceInput'
+                - type: object
+                  required: [provider, path]
+                  properties:
+                    provider: { $ref: '#/components/schemas/Provider' }
+                    path: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400':
+          description: invalid_params（不認得的 agent / 路徑必須是絕對路徑）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '503':
+          description: unavailable（找不到 ccswap，僅 Claude）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '502':
+          description: action_failed（ccswap unmap 失敗）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /requests/refresh:
+    post:
+      operationId: refresh
+      summary: 重讀帳號、Claude 登入、run 支援度，並在背景重新查詢所有 workspace 的上下層
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+
+  /requests/setup.install:
+    post:
+      operationId: setupInstall
+      summary: 沒有 ccswap 時安裝（uv → pipx → uv 官方安裝程式），再匯入 Claude Code 目前登入
+      description: 立即回傳；工作在背景，進度經 state.changed 反映在 setup.job。已有工作在跑時不另開（錯誤不回傳）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+
+  /requests/account.add:
+    post:
+      operationId: accountAdd
+      summary: 在暫時 profile 登入另一個帳號並加入 ccswap（不動預設登入）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/WorkspaceInput'
+                - type: object
+                  required: [provider]
+                  properties:
+                    provider: { $ref: '#/components/schemas/Provider' }
+                    email:
+                      type: string
+                      description: 可省略或空字串；有值時須符合 ^[^\s@]+@[^\s@]+$。只用於 Claude（claude auth login --email）。
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400':
+          description: invalid_params（email 格式不對 / 不認得的 agent / Antigravity 帳號請先用 agy 登入…）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: conflict（另一個設定步驟還在進行中）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '503':
+          description: unavailable（請先安裝 ccswap / 找不到 Claude Code（claude）/ 找不到 Codex CLI（codex））
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /requests/account.relogin:
+    post:
+      operationId: accountRelogin
+      summary: 重新登入已存的帳號（Claude：ccswap relogin <number>；Codex：重新走新增 Codex 帳號）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/WorkspaceInput'
+                - type: object
+                  required: [provider, number, email]
+                  properties:
+                    provider: { $ref: '#/components/schemas/Provider' }
+                    number: { type: integer, minimum: 1 }
+                    email: { type: string, description: '現行未使用；【待實作 Q15】Codex 重新登入後與登入的帳號比對，不同則工作 failed 且不加入 ccswap' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400':
+          description: invalid_params（帳號編號不對 / 不認得的 agent / Antigravity 不支援）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: conflict（另一個設定步驟還在進行中）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '503':
+          description: unavailable（請先安裝 ccswap / 找不到 Codex CLI）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /requests/account.importAgy:
+    post:
+      operationId: accountImportAgy
+      summary: ccswap agy add —— 匯入這台電腦目前的 Antigravity 登入
+      description: 立即回傳；工作在背景。沒有 ccswap 或已有工作時錯誤不回傳（裁決 Q17 維持）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+
+  /requests/job.code:
+    post:
+      operationId: jobCode
+      summary: 把登入頁顯示的代碼送進登入程序
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/WorkspaceInput'
+                - type: object
+                  required: [code]
+                  properties:
+                    code: { type: string, minLength: 1, maxLength: 2000, description: 去掉空白後不可為空 }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400':
+          description: invalid_params（請貼上登入頁顯示的代碼）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: conflict（沒有等待中的登入）
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /requests/job.cancel:
+    post:
+      operationId: jobCancel
+      summary: 取消進行中的設定工作（沒有就不做事）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+
+  /requests/job.dismiss:
+    post:
+      operationId: jobDismiss
+      summary: 清除已結束的設定工作（進行中則忽略）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceInput' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+
+  /hooks/agent.launch.before:
+    post:
+      operationId: agentLaunchBefore
+      summary: Orca 啟動 agent 前呼叫；可能改寫 command / env
+      description: |
+        回應 `continue`：event 不變（照原樣啟動）或 command / env 被改寫。永遠不 deny。
+        【待實作】Q2 沒有 Orca CLI 時以 workspace.list 補路徑；Q3 沒有路由器腳本時忽略 DeepSeek；Q5 失效帳號照改寫並在紀錄加警告；
+        Q6 路徑、上下層與 git 查詢共用 1.3 秒預算，逾時註明；Q8 啟用時沿用 storage 的 run 支援度；Q9 Windows 改寫 Codex 時從 env 移除 CODEX_HOME。
+        改寫規則見 specs/features/launch/。Claude 改寫時 env 加 CLAUDE_ROUTER_ACCOUNT / CLAUDE_ROUTER_VIA / CLAUDE_ROUTER_INNER=1；
+        指令格式不認得時只加 CLAUDE_ROUTER_ACCOUNT / CLAUDE_ROUTER_VIA。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LaunchEvent' }
+      responses:
+        '200':
+          description: continue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, event]
+                properties:
+                  kind: { type: string, const: continue }
+                  event: { $ref: '#/components/schemas/LaunchEvent' }
+
+  /events/workspace.created:
+    post:
+      operationId: onWorkspaceCreated
+      summary: 查詢新 workspace 的上下層（立即＋3 秒後），存進 topology
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceEvent' }
+      responses:
+        '204': { description: 無回應 }
+
+  /events/workspace.removed:
+    post:
+      operationId: onWorkspaceRemoved
+      summary: 從 topology 遺忘該 workspace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkspaceEvent' }
+      responses:
+        '204': { description: 無回應 }
+
+  /events/workspace.changed:
+    post:
+      operationId: onWorkspaceChanged
+      summary: 聚焦的 workspace 改變，更新狀態列
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                context:
+                  type: [object, 'null']
+                  properties:
+                    workspaceId: { type: [string, 'null'] }
+      responses:
+        '204': { description: 無回應 }
+
+  /panel-events/state.changed:
+    post:
+      operationId: stateChanged
+      summary: worker → panel：綁定、帳號、啟動紀錄或設定工作改變了，請重新呼叫 state.get
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [at]
+              properties:
+                at: { type: integer, description: ms 時間戳 }
+      responses:
+        '204': { description: 無回應 }
+
+components:
+  responses:
+    State:
+      description: 完整的新狀態
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RouterState' }
+
+  schemas:
+    Provider:
+      type: string
+      enum: [claude, codex, agy]
+    Source:
+      type: string
+      enum: [deepseek, direct, project, ancestor, inherited, default]
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, enum: [invalid_params, unavailable, conflict, action_failed] }
+        message: { type: string }
+    WorkspaceInput:
+      type: object
+      required: [workspaceId]
+      properties:
+        workspaceId: { type: [string, 'null'] }
+    WorkspaceEvent:
+      type: object
+      required: [workspaceId]
+      properties:
+        workspaceId: { type: string }
+    LaunchEvent:
+      type: object
+      required: [agent, command, env]
+      properties:
+        agent: { type: string, description: Orca 的 agent id（claude、codex、antigravity、opencode…） }
+        workspaceId: { type: [string, 'null'] }
+        workspaceKind: { type: [string, 'null'] }
+        command: { type: string }
+        env:
+          type: object
+          additionalProperties: { type: string }
+    AccountRow:
+      type: object
+      required: [number, email, active, needsRelogin, plan]
+      properties:
+        number: { type: integer, minimum: 1 }
+        email: { type: string }
+        active: { type: boolean }
+        needsRelogin: { type: boolean }
+        plan: { type: [string, 'null'] }
+    CurrentRow:
+      type: object
+      required: [source, email, matchedPath, detail]
+      properties:
+        warning:
+          type: [string, 'null']
+          description: '【待實作 Q5】ccswap 沒有此帳號 / 此帳號需要重新登入；沒有問題時為 null'
+        source:
+          $ref: '#/components/schemas/Source'
+          description: '【待實作 Q3】沒有路由器腳本時不會是 deepseek'
+        email: { type: [string, 'null'] }
+        matchedPath: { type: [string, 'null'] }
+        detail: { type: string }
+    WorkspaceRow:
+      type: object
+      required: [workspaceId, name, path, gitRoot]
+      properties:
+        workspaceId: { type: string }
+        name: { type: [string, 'null'] }
+        path: { type: string }
+        gitRoot: { type: [string, 'null'] }
+    RemoteRow:
+      type: object
+      required: [workspaceId, name, path, hostId, hostLabel, kind]
+      properties:
+        workspaceId: { type: string }
+        name: { type: [string, 'null'] }
+        path: { type: string }
+        hostId: { type: string }
+        hostLabel: { type: string }
+        kind: { type: string, enum: [ssh, runtime, other] }
+    BindingRow:
+      type: object
+      required: [path, email]
+      properties:
+        path: { type: string }
+        email: { type: string }
+    ProviderState:
+      type: object
+      required: [id, label, supported, note, installed, accounts, bindings, current]
+      properties:
+        id: { $ref: '#/components/schemas/Provider' }
+        label: { type: string, enum: [Claude Code, Codex, Antigravity] }
+        supported: { type: boolean, description: 有 ccswap 且 ccswap 能替此 agent 指定單一程序的帳號 }
+        note: { type: [string, 'null'] }
+        installed: { type: boolean }
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/AccountRow' }
+        bindings:
+          type: array
+          description: 依 path 排序
+          items: { $ref: '#/components/schemas/BindingRow' }
+        current:
+          oneOf:
+            - $ref: '#/components/schemas/CurrentRow'
+            - type: 'null'
+    BotRow:
+      type: object
+      required: [slug, name, path, deepseek]
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        path: { type: string }
+        deepseek: { type: boolean }
+    ProjectRow:
+      type: object
+      required: [id, name, path]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        path: { type: string }
+    LaunchRow:
+      type: object
+      required: [at, workspaceId, name, email, source, detail]
+      properties:
+        at: { type: integer }
+        provider: { $ref: '#/components/schemas/Provider' }
+        workspaceId: { type: [string, 'null'] }
+        name: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        source:
+          type: string
+          enum: [deepseek, direct, project, ancestor, inherited, default, unknown]
+        detail: { type: string }
+    JobView:
+      type: object
+      required: [kind, title, status, message, url, waitingForCode, log, startedAt, endedAt]
+      properties:
+        kind: { type: string, enum: [install, add, relogin] }
+        title: { type: string }
+        status: { type: string, enum: [running, done, failed, cancelled] }
+        message: { type: string }
+        url: { type: [string, 'null'] }
+        waitingForCode: { type: boolean }
+        log:
+          type: array
+          maxItems: 40
+          items: { type: string }
+        startedAt: { type: integer }
+        endedAt: { type: [integer, 'null'] }
+    SetupView:
+      type: object
+      required: [ccswap, claude, currentInCcswap, ready, job]
+      properties:
+        ccswap: { type: [string, 'null'], description: ccswap 路徑 }
+        claude:
+          type: object
+          required: [found, loggedIn, email]
+          properties:
+            found: { type: boolean }
+            loggedIn: { type: boolean }
+            email: { type: [string, 'null'] }
+        currentInCcswap: { type: boolean }
+        ready: { type: boolean, description: 有 ccswap 且任一 agent 至少一個帳號 }
+        job:
+          oneOf:
+            - $ref: '#/components/schemas/JobView'
+            - type: 'null'
+    Health:
+      type: object
+      required: [router, routerDetail, ccswap, orcaCli, orcaCliPath, known, scanning]
+      properties:
+        router: { type: string, enum: [ok, outdated, none] }
+        routerDetail: { type: string }
+        ccswap: { type: boolean }
+        orcaCli: { type: boolean }
+        orcaCliPath: { type: [string, 'null'] }
+        known: { type: integer, description: 已知上下層的 workspace 數 }
+        scanning: { type: boolean }
+    RouterState:
+      type: object
+      required: [providers, workspace, workspaceNote, remote, bots, projects, launches, health, setup]
+      properties:
+        providers:
+          type: array
+          minItems: 3
+          maxItems: 3
+          description: 依序 claude、codex、agy
+          items: { $ref: '#/components/schemas/ProviderState' }
+        workspace:
+          oneOf:
+            - $ref: '#/components/schemas/WorkspaceRow'
+            - type: 'null'
+        workspaceNote: { type: [string, 'null'] }
+        remote:
+          oneOf:
+            - $ref: '#/components/schemas/RemoteRow'
+            - type: 'null'
+        bots:
+          type: array
+          items: { $ref: '#/components/schemas/BotRow' }
+        projects:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRow' }
+        launches:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/LaunchRow' }
+        health: { $ref: '#/components/schemas/Health' }
+        setup: { $ref: '#/components/schemas/SetupView' }

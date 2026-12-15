@@ -50,6 +50,7 @@
 - **Bots／專案／其他目錄**：每列一個選單，選「未綁定」就是解除。「其他目錄」可以填任意絕對路徑。
 - **帳號**：新增帳號（瀏覽器會開登入頁），或替過期的帳號重新登入。
 - 綁定只影響**之後**啟動的 agent；已經在跑的不會換帳號。
+- 移除 plugin 後，Claude Code 的綁定仍留在 ccswap（終端機的 `ccswap run` 照樣套用，可用 `ccswap unmap <路徑>` 移除）；Codex 的綁定存在 plugin storage，會跟著 plugin 一起消失。
 
 ### 遠端 workspace（SSH 主機、配對的 Orca 主機）
 

@@ -15,12 +15,12 @@ test('remoteHosts keeps only workspaces on another host; findRemote matches by i
   const rows = remoteHosts([
     { id: 'a', name: 'here', path: '/home/me/a', hostId: 'local' },
     { id: 'b', name: 'folder', path: '/home/me/b', hostId: null },
-    { id: 'c', name: '甄簡單行銷', path: '/home/j7/.orca/bots/seo', hostId: 'runtime:abc' },
+    { id: 'c', name: '行銷 bot', path: '/home/u/.orca/bots/seo', hostId: 'runtime:abc' },
     { id: 'repo::/srv/x', name: 'x', path: '/srv/x', hostId: 'ssh:devbox' }
   ])
   assert.deepEqual(rows.map((r) => r.workspaceId), ['c', 'repo::/srv/x'])
   assert.equal(findRemote(rows, 'c')?.kind, 'runtime')
-  assert.equal(findRemote(rows, 'otherrepo::/home/j7/.orca/bots/seo')?.workspaceId, 'c')
+  assert.equal(findRemote(rows, 'otherrepo::/home/u/.orca/bots/seo')?.workspaceId, 'c')
   assert.equal(findRemote(rows, '/srv/x')?.kind, 'ssh')
   assert.equal(findRemote(rows, 'a'), null)
   assert.match(remoteAdvice(rows[0]), /遠端 Orca 主機的 Orca 也安裝並核准 Agent Account Router/)

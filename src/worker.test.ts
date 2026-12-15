@@ -58,7 +58,7 @@ test('a workspace on another host: launch untouched, panel says to install the p
     host: mockHost({
       results: {
         'workspace.list': {
-          workspaces: [{ id: 'rw1', kind: 'folder', name: '甄簡單行銷', path: '/home/j7/.orca/bots/seo', branch: null, hostId: 'runtime:abc' }],
+          workspaces: [{ id: 'rw1', kind: 'folder', name: '行銷 bot', path: '/home/u/.orca/bots/seo', branch: null, hostId: 'runtime:abc' }],
           truncated: false
         },
         'workspace.readContext': null,
